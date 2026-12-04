@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-04
+
 ### Fixed
 - **Whisp no longer silently quits on macOS 27 after Siri or Apple Intelligence runs.**
   On macOS 27, Apple Intelligence queries visible windows through `linkd`, which
