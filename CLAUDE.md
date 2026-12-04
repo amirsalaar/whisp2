@@ -68,6 +68,7 @@ make ui-build     # tsc + vite build
 | `transcription/providers/` | `openai.rs` (also used for Groq), `gemini.rs`, `local_whisper.rs` |
 | `injection/text.rs` | macOS-only (`#[cfg(target_os = "macos")]`). CGEvent Unicode posting in 20-char UTF-16 chunks; terminal apps get longer delays |
 | `lifecycle.rs` | macOS-only (`#[cfg(target_os = "macos")]`). Adds `applicationShouldTerminate:` to `tao`'s `NSApplicationDelegate` to cancel spurious `aevt`/`quit` Apple Events from `/usr/libexec/linkd` (macOS 27+ Apple Intelligence idle reaper) while allowing user quits and system logout/restart/shutdown |
+| `updater.rs` | macOS-only (`#[cfg(target_os = "macos")]`). Polls GitHub Releases (`amirsalaar/whisp2`), updates the tray menu and Settings banner when a newer stable version is published, and performs SHA-256-verified in-place `.app` auto-update + relaunch |
 | `hud/panel.rs` | NSPanel-based floating HUD window (separate from the settings WebView) |
 | `config/models.rs` | `AppConfig`, `TranscriptionProvider`, `RecordingMode`, `HotkeyTrigger` |
 | `config/persistence.rs` | JSON config at `~/Library/Application Support/com.whisp2.app/config.json` |
@@ -82,6 +83,7 @@ make ui-build     # tsc + vite build
 | `commands/shortcut.rs` | Hotkey capture for the settings UI |
 | `commands/model_download.rs` | Download Whisper models; emits `model_download_progress`. `resolve_model_path` joins the stored filename with `app_support_dir()/models/` |
 | `commands/diagnostics.rs` | Log access for bug reports. iOS: `read_ios_log`/`clear_ios_log` (FFI to Swift `WhispLogger`). macOS: `read_recent_logs` (newest daily files first, capped at 256 KB for copy/paste) and `open_log_dir` (reveal logs in Finder); both stubbed off-macOS so the shared `invoke_handler` stays uniform |
+| `commands/updater.rs` | Release-check and auto-update commands (`get_app_version`, `get_pending_update`, `check_for_updates`, `install_update`, `skip_update_version`, `open_release_url`); stubbed off-macOS so the shared `invoke_handler` stays uniform |
 | `commands/` | Tauri `#[command]` handlers — thin wrappers that call into the modules above |
 
 ### Frontend (`src-ui/src/`)

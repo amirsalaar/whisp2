@@ -23,6 +23,8 @@ pub fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
 fn preserve_backend_owned_fields(incoming: AppConfig, current: &AppConfig) -> AppConfig {
     AppConfig {
         hud_position: current.hud_position,
+        skipped_update_version: current.skipped_update_version.clone(),
+        last_notified_update_version: current.last_notified_update_version.clone(),
         ..incoming
     }
 }
@@ -237,12 +239,19 @@ mod tests {
         // The settings form has no island-position control, so the payload it
         // sends always carries the serde default. Honoring that would reset the
         // island to bottom-center on any unrelated settings change.
-        let current = AppConfig { hud_position: Some((200.0, 640.0)), ..Default::default() };
+        let current = AppConfig {
+            hud_position: Some((200.0, 640.0)),
+            skipped_update_version: Some("1.7.0".into()),
+            last_notified_update_version: Some("1.7.0".into()),
+            ..Default::default()
+        };
         let incoming = AppConfig { show_hud: false, ..Default::default() };
 
         let merged = preserve_backend_owned_fields(incoming, &current);
 
         assert_eq!(merged.hud_position, Some((200.0, 640.0)));
+        assert_eq!(merged.skipped_update_version.as_deref(), Some("1.7.0"));
+        assert_eq!(merged.last_notified_update_version.as_deref(), Some("1.7.0"));
         // Everything the form *does* own still comes from the payload.
         assert!(!merged.show_hud);
     }

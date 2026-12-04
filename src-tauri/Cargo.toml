@@ -101,6 +101,8 @@ filetime = "0.2"
 # no separate dylib to ship. macOS-only: the desktop-oriented ort binary
 # download is not wired for the iOS FFI pipeline.
 parakeet-rs = "0.3"
+# SHA-256 verification of downloaded release archives before in-place auto-update.
+sha2 = "0.10"
 # macOS low-level bindings (CGEventTap, NSPanel, etc.)
 core-foundation = "0.10"
 core-graphics = { version = "0.24", features = ["highsierra"] }

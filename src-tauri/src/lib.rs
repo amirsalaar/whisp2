@@ -37,6 +37,8 @@ pub mod injection;
 #[cfg(target_os = "macos")]
 pub mod lifecycle;
 pub mod permissions;
+#[cfg(target_os = "macos")]
+pub mod updater;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -88,6 +90,12 @@ pub struct AppState {
     pub parakeet_ctx: crate::transcription::providers::parakeet::ParakeetCtxCache,
     pub download_abort: Arc<AtomicBool>,
     pub recording_cmd_tx: mpsc::Sender<RecordingCommand>,
+    #[cfg(target_os = "macos")]
+    pub pending_update: Arc<RwLock<Option<crate::updater::UpdateInfo>>>,
+    #[cfg(target_os = "macos")]
+    pub update_in_progress: Arc<AtomicBool>,
+    #[cfg(target_os = "macos")]
+    pub recording_busy: Arc<AtomicBool>,
 }
 
 /// Spawns all background async tasks. Called once inside Tauri's `setup` hook.
@@ -116,6 +124,7 @@ pub fn spawn_tasks(
     // Runs for the process lifetime and idles while the island doesn't exist, so
     // the Settings toggle takes effect without a restart.
     hud::panel::spawn_proximity_poll(app_handle.clone(), proximity_tx);
+    updater::spawn_update_checker(app_handle.clone(), Arc::clone(&state));
     {
         let cfg = state.config.read().unwrap();
         if cfg.show_hud {
@@ -223,7 +232,17 @@ pub fn spawn_tasks(
 
             if new_state != current {
                 current = new_state.clone();
-                update_tray_icon(&ah_hk, &current, &mut tray_anim_abort);
+                state_hk.recording_busy.store(
+                    !matches!(current, RecordingState::Idle),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
+                let pending_ver = state_hk
+                    .pending_update
+                    .read()
+                    .unwrap()
+                    .as_ref()
+                    .map(|u| u.latest_version.clone());
+                update_tray_icon(&ah_hk, &current, &mut tray_anim_abort, pending_ver.as_deref());
 
                 // The Error state is transient: hold the red icon long enough to
                 // be noticed, then fall back to Idle on its own.
@@ -608,6 +627,7 @@ fn update_tray_icon(
     app: &tauri::AppHandle,
     state: &RecordingState,
     anim_abort: &mut Option<tokio::task::AbortHandle>,
+    pending_update_version: Option<&str>,
 ) {
     if let Some(h) = anim_abort.take() { h.abort(); }
 
@@ -630,7 +650,11 @@ fn update_tray_icon(
         }
         RecordingState::Idle => {
             // White with slight transparency — matches macOS menu bar icon convention
-            set_tray(app, "Whisp", render_waveform_idle(22, 255, 255, 255, 200), 22);
+            let tooltip = match pending_update_version {
+                Some(v) => format!("Whisp — Update v{v} available"),
+                None => "Whisp".to_string(),
+            };
+            set_tray(app, &tooltip, render_waveform_idle(22, 255, 255, 255, 200), 22);
         }
         RecordingState::Processing => {
             // Amber pill + white spinner arc
@@ -859,6 +883,12 @@ pub fn run() {
             parakeet_ctx: Arc::new(TokioMutex::new((None, None))),
             download_abort: Arc::new(AtomicBool::new(false)),
             recording_cmd_tx: cmd_tx,
+            #[cfg(target_os = "macos")]
+            pending_update: Arc::new(RwLock::new(None)),
+            #[cfg(target_os = "macos")]
+            update_in_progress: Arc::new(AtomicBool::new(false)),
+            #[cfg(target_os = "macos")]
+            recording_busy: Arc::new(AtomicBool::new(false)),
         };
 
         #[cfg(target_os = "macos")]
@@ -925,6 +955,12 @@ pub fn run() {
                 commands::hud::hud_cancel_recording,
                 commands::hud::hud_save_position,
                 commands::hud::hud_current_state,
+                commands::updater::get_app_version,
+                commands::updater::get_pending_update,
+                commands::updater::check_for_updates,
+                commands::updater::install_update,
+                commands::updater::skip_update_version,
+                commands::updater::open_release_url,
             ]);
 
         #[cfg(target_os = "macos")]
@@ -938,15 +974,22 @@ pub fn run() {
                 lifecycle::install_quit_guard();
                 let app_handle = app.handle().clone();
 
+                let check_updates_item = MenuItem::with_id(
+                    app, "check_updates", "Check for Updates…", true, None::<&str>,
+                )?;
+                let settings_item = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+                let tray_sep = PredefinedMenuItem::separator(app)?;
                 let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-                let settings_item = MenuItem::with_id(app, "settings", "Settings...", true, None::<&str>)?;
-                let menu = Menu::with_items(app, &[&settings_item, &quit])?;
+                let menu = Menu::with_items(app, &[&check_updates_item, &settings_item, &tray_sep, &quit])?;
 
                 // App-wide menu bar so Cmd+, opens Settings when a Whisp window
                 // has focus. LSUIElement=true keeps us out of the Dock, but we
                 // still get a menu bar when the user activates the app.
+                let app_check_updates = MenuItem::with_id(
+                    app, "check_updates", "Check for Updates…", true, None::<&str>,
+                )?;
                 let app_settings = MenuItem::with_id(
-                    app, "settings", "Settings...", true, Some("Cmd+,"),
+                    app, "settings", "Settings…", true, Some("Cmd+,"),
                 )?;
                 let app_quit = MenuItem::with_id(
                     app, "quit", "Quit Whisp", true, Some("Cmd+Q"),
@@ -954,20 +997,31 @@ pub fn run() {
                 let separator = PredefinedMenuItem::separator(app)?;
                 let app_submenu = Submenu::with_items(
                     app, "Whisp", true,
-                    &[&app_settings, &separator, &app_quit],
+                    &[&app_check_updates, &app_settings, &separator, &app_quit],
                 )?;
                 let app_menu = Menu::with_items(app, &[&app_submenu])?;
                 app.set_menu(app_menu)?;
-                app.on_menu_event(|app, event| match event.id.as_ref() {
-                    "quit" => app.exit(0),
-                    "settings" => {
-                        if let Some(w) = app.get_webview_window("settings") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
+                let handle_menu_action = |app: &tauri::AppHandle, id: &str| {
+                    use tauri::Emitter;
+                    match id {
+                        "quit" => app.exit(0),
+                        "settings" | "update_available" => {
+                            if let Some(w) = app.get_webview_window("settings") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
                         }
+                        "check_updates" => {
+                            if let Some(w) = app.get_webview_window("settings") {
+                                let _ = w.show();
+                                let _ = w.set_focus();
+                            }
+                            let _ = app.emit("trigger_update_check", ());
+                        }
+                        _ => {}
                     }
-                    _ => {}
-                });
+                };
+                app.on_menu_event(move |app, event| handle_menu_action(app, event.id.as_ref()));
 
                 let mut tray_builder = TrayIconBuilder::with_id("main");
                 if let Some(icon) = app.default_window_icon().cloned() {
@@ -976,16 +1030,7 @@ pub fn run() {
                 tray_builder
                     .menu(&menu)
                     .tooltip("Whisp2")
-                    .on_menu_event(|app, event| match event.id.as_ref() {
-                        "quit" => app.exit(0),
-                        "settings" => {
-                            if let Some(w) = app.get_webview_window("settings") {
-                                let _ = w.show();
-                                let _ = w.set_focus();
-                            }
-                        }
-                        _ => {}
-                    })
+                    .on_menu_event(move |app, event| handle_menu_action(app, event.id.as_ref()))
                     .on_tray_icon_event(|_tray, event| {
                         if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {}
                     })

@@ -32,6 +32,24 @@ interface AppConfig {
    *  handler — `set_config` preserves the stored value and ignores whatever this
    *  form sends, so it's never clobbered by an unrelated settings change. */
   hud_position: [number, number] | null;
+  auto_check_updates: boolean;
+}
+
+interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  release_url: string;
+  release_notes: string;
+  published_at: string | null;
+  zip_download_url: string | null;
+  sha256_url: string | null;
+  can_auto_update: boolean;
+}
+
+interface UpdateProgress {
+  stage: "downloading" | "verifying" | "installing" | "restarting";
+  downloaded: number;
+  total: number;
 }
 
 interface HistoryEntry {
@@ -257,6 +275,17 @@ export default function App() {
   const [iosLogStatus, setIosLogStatus] = useState<string>("");
   const [desktopLog, setDesktopLog] = useState<string | null>(null);
   const [desktopLogStatus, setDesktopLogStatus] = useState<string>("");
+  const [appVersion, setAppVersion] = useState<string>("");
+  const [pendingUpdate, setPendingUpdate] = useState<UpdateInfo | null>(null);
+  const [updateBannerDismissed, setUpdateBannerDismissed] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateCheckMsg, setUpdateCheckMsg] = useState("");
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(
+    null,
+  );
+  const [updateError, setUpdateError] = useState<string | null>(null);
+  const [showReleaseNotes, setShowReleaseNotes] = useState(false);
 
   const isIos = platform === "ios";
 
@@ -339,6 +368,10 @@ export default function App() {
       setDownloadedParakeetModels,
     );
     invoke<string[]>("list_audio_input_devices").then(setInputDevices);
+    invoke<string>("get_app_version").then(setAppVersion);
+    invoke<UpdateInfo | null>("get_pending_update").then((u) => {
+      if (u) setPendingUpdate(u);
+    });
 
     const onFocus = () => refreshPermissions();
     window.addEventListener("focus", onFocus);
@@ -347,6 +380,36 @@ export default function App() {
 
     listen<DownloadProgress>("model_download_progress", (e) => {
       setDownloadProgress(e.payload);
+    }).then((fn) => unlisteners.push(fn));
+
+    listen<UpdateInfo>("update_available", (e) => {
+      setPendingUpdate(e.payload);
+      setUpdateBannerDismissed(false);
+      setUpdateCheckMsg("");
+      setUpdateError(null);
+    }).then((fn) => unlisteners.push(fn));
+
+    listen<UpdateProgress>("update_download_progress", (e) => {
+      setUpdateProgress(e.payload);
+    }).then((fn) => unlisteners.push(fn));
+
+    listen("trigger_update_check", () => {
+      setTab("settings");
+      setUpdateBannerDismissed(false);
+      setCheckingUpdate(true);
+      setUpdateCheckMsg("Checking for updates…");
+      setUpdateError(null);
+      invoke<UpdateInfo | null>("check_for_updates")
+        .then((u) => {
+          setPendingUpdate(u);
+          setUpdateCheckMsg(
+            u ? `Update v${u.latest_version} available.` : "You're up to date.",
+          );
+        })
+        .catch((err) => {
+          setUpdateCheckMsg(`Update check failed: ${err}`);
+        })
+        .finally(() => setCheckingUpdate(false));
     }).then((fn) => unlisteners.push(fn));
 
     listen<string>("transcription_result", (e) => {
@@ -498,6 +561,79 @@ export default function App() {
   async function clearHistory() {
     await invoke("clear_history");
     setHistory([]);
+  }
+
+  async function runUpdateCheck() {
+    setCheckingUpdate(true);
+    setUpdateCheckMsg("");
+    setUpdateError(null);
+    try {
+      const info = await invoke<UpdateInfo | null>("check_for_updates");
+      setPendingUpdate(info);
+      if (info) {
+        setUpdateBannerDismissed(false);
+        setUpdateCheckMsg(`Whisp v${info.latest_version} is available.`);
+      } else {
+        setUpdateCheckMsg(
+          appVersion
+            ? `Whisp v${appVersion} is up to date.`
+            : "You're up to date.",
+        );
+      }
+    } catch (e) {
+      setUpdateCheckMsg(`Update check failed: ${e}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
+  async function installUpdate() {
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    setUpdateProgress({ stage: "downloading", downloaded: 0, total: 0 });
+    try {
+      await invoke("install_update");
+    } catch (e) {
+      setUpdateError(String(e));
+      setInstallingUpdate(false);
+      setUpdateProgress(null);
+    }
+  }
+
+  async function skipUpdate(version: string) {
+    try {
+      await invoke("skip_update_version", { version });
+      setPendingUpdate(null);
+      setUpdateBannerDismissed(true);
+      setShowReleaseNotes(false);
+    } catch (e) {
+      setUpdateError(String(e));
+    }
+  }
+
+  function openReleasePage(url: string) {
+    void invoke("open_release_url", { url });
+  }
+
+  function formatUpdateStage(p: UpdateProgress | null): string {
+    if (!p) return "Preparing update…";
+    switch (p.stage) {
+      case "downloading": {
+        if (p.total > 0) {
+          const pct = Math.min(100, Math.round((p.downloaded / p.total) * 100));
+          return `Downloading update… ${pct}%`;
+        }
+        return "Downloading update…";
+      }
+      case "verifying":
+        return "Verifying SHA-256 checksum…";
+      case "installing":
+        return "Installing Whisp…";
+      case "restarting":
+        return "Restarting Whisp…";
+      default:
+        return "Updating…";
+    }
   }
 
   async function resetAppData() {
@@ -727,10 +863,137 @@ export default function App() {
             Permissions
           </button>
         </div>
+        <div className="sidebar-footer">
+          {pendingUpdate ? (
+            <button
+              className="sidebar-update-pill"
+              onClick={() => {
+                setUpdateBannerDismissed(false);
+                setTab("settings");
+              }}
+              title={`Whisp v${pendingUpdate.latest_version} is available`}
+            >
+              <span className="sidebar-update-dot" />
+              Update v{pendingUpdate.latest_version}
+            </button>
+          ) : (
+            appVersion && <span className="sidebar-version">v{appVersion}</span>
+          )}
+        </div>
       </nav>}
 
       {/* ── Content ── */}
       <main className="content">
+        {!isIos && pendingUpdate && !updateBannerDismissed && (
+          <div className="update-banner">
+            <div className="update-banner-top">
+              <div className="update-banner-heading">
+                <span className="update-pill">New release</span>
+                <strong className="update-banner-title">
+                  Whisp v{pendingUpdate.latest_version} is available
+                </strong>
+              </div>
+              {!installingUpdate && (
+                <button
+                  className="btn-ghost update-dismiss-btn"
+                  onClick={() => setUpdateBannerDismissed(true)}
+                  title="Remind me later"
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <p className="update-banner-desc">
+              {pendingUpdate.can_auto_update
+                ? `You're on v${pendingUpdate.current_version}. Auto-update is recommended — it downloads the release, verifies the SHA-256 checksum, and restarts Whisp automatically.`
+                : `You're on v${pendingUpdate.current_version}. Auto-install isn't available from this location (dev build or read-only volume) — download the release from GitHub.`}
+            </p>
+            {pendingUpdate.release_notes && showReleaseNotes && (
+              <pre className="update-notes-box">
+                {pendingUpdate.release_notes}
+              </pre>
+            )}
+            {installingUpdate ? (
+              <div className="update-progress-wrap">
+                <div className="progress-bar">
+                  <div
+                    className="progress-fill"
+                    style={{
+                      width:
+                        updateProgress && updateProgress.total > 0
+                          ? `${Math.min(
+                              100,
+                              Math.round(
+                                (updateProgress.downloaded /
+                                  updateProgress.total) *
+                                  100,
+                              ),
+                            )}%`
+                          : updateProgress?.stage === "verifying" ||
+                              updateProgress?.stage === "installing" ||
+                              updateProgress?.stage === "restarting"
+                            ? "100%"
+                            : "20%",
+                    }}
+                  />
+                </div>
+                <span className="update-progress-label">
+                  {formatUpdateStage(updateProgress)}
+                </span>
+              </div>
+            ) : (
+              <div className="update-banner-actions">
+                {pendingUpdate.can_auto_update ? (
+                  <button
+                    className="btn-primary update-cta-btn"
+                    onClick={installUpdate}
+                  >
+                    Update &amp; Restart
+                  </button>
+                ) : (
+                  <button
+                    className="btn-primary update-cta-btn"
+                    onClick={() => openReleasePage(pendingUpdate.release_url)}
+                  >
+                    Download v{pendingUpdate.latest_version} ↗
+                  </button>
+                )}
+                {pendingUpdate.release_notes && (
+                  <button
+                    className="btn-secondary"
+                    onClick={() => setShowReleaseNotes((v) => !v)}
+                  >
+                    {showReleaseNotes ? "Hide Notes" : "What's New"}
+                  </button>
+                )}
+                <button
+                  className="btn-secondary"
+                  onClick={() => openReleasePage(pendingUpdate.release_url)}
+                >
+                  Release Page ↗
+                </button>
+                <span className="update-actions-spacer" />
+                <button
+                  className="btn-ghost"
+                  onClick={() => skipUpdate(pendingUpdate.latest_version)}
+                >
+                  Skip v{pendingUpdate.latest_version}
+                </button>
+              </div>
+            )}
+            {updateError && (
+              <div className="update-error-msg">
+                Auto-update failed: {updateError}{" "}
+                <button
+                  className="link-btn"
+                  onClick={() => openReleasePage(pendingUpdate.release_url)}
+                >
+                  Download manually ↗
+                </button>
+              </div>
+            )}
+          </div>
+        )}
         {/* ── Settings tab ── */}
         {tab === "settings" && (
           <>
@@ -1373,6 +1636,69 @@ export default function App() {
                 )}
               </div>
             </div>
+
+            {!isIos && (
+              <div className="section-group">
+                <div className="section-label">Updates</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="row-label">
+                      <span className="row-title">
+                        Check for updates automatically
+                      </span>
+                      <span className="row-desc">
+                        Notify when a new GitHub release is published and offer
+                        one-click auto-update
+                      </span>
+                    </div>
+                    <div className="row-control">
+                      <Toggle
+                        checked={config.auto_check_updates}
+                        onChange={(v) =>
+                          setConfig({ ...config, auto_check_updates: v })
+                        }
+                      />
+                    </div>
+                  </div>
+                  <div className="settings-row">
+                    <div className="row-label">
+                      <span className="row-title">
+                        Version {appVersion ? `v${appVersion}` : "—"}
+                      </span>
+                      <span className="row-desc">
+                        {updateCheckMsg ||
+                          (pendingUpdate
+                            ? `Whisp v${pendingUpdate.latest_version} is ready to install.`
+                            : "Checks GitHub Releases automatically in the background.")}
+                      </span>
+                    </div>
+                    <div
+                      className="row-control"
+                      style={{ display: "flex", gap: 8 }}
+                    >
+                      {pendingUpdate && pendingUpdate.can_auto_update && (
+                        <button
+                          className="btn-primary"
+                          onClick={installUpdate}
+                          disabled={installingUpdate}
+                        >
+                          {installingUpdate
+                            ? "Updating…"
+                            : `Update to v${pendingUpdate.latest_version}`}
+                        </button>
+                      )}
+                      <button
+                        className="btn-secondary"
+                        onClick={runUpdateCheck}
+                        disabled={checkingUpdate || installingUpdate}
+                      >
+                        {checkingUpdate ? "Checking…" : "Check Now"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {isIos && (
               <div className="section-group">

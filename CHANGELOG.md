@@ -7,6 +7,18 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Added
+- **In-app release notifications and one-click auto-update on macOS.** Whisp now
+  checks GitHub Releases automatically in the background (15 seconds after
+  launch and every 6 hours) and notifies you when a new version is published:
+  the menu bar shows an **Update Available** item, a **Check for Updates…**
+  menu entry lets you check anytime, and Settings surfaces an update banner
+  recommending **Update & Restart** (once per release, and never while you're
+  recording). Clicking **Update & Restart** downloads the release archive,
+  verifies its SHA-256 checksum and bundle signature, atomically replaces
+  `Whisp2.app`, and relaunches into the new version. Manage automatic checks
+  from Settings → Updates.
+
 ## [1.6.1] - 2026-12-04
 
 ### Fixed

@@ -76,6 +76,22 @@ pub struct AppConfig {
     /// position saved on a since-disconnected display can't strand the window.
     #[serde(default)]
     pub hud_position: Option<(f64, f64)>,
+    /// Periodically check GitHub Releases for new macOS versions and surface an
+    /// in-app auto-update banner when one is published.
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+    /// Release version the user explicitly chose to skip (e.g. `"1.7.0"`).
+    /// Owned by the updater commands, not the settings form.
+    #[serde(default)]
+    pub skipped_update_version: Option<String>,
+    /// Latest version we already surfaced automatically so we pop the update
+    /// prompt at most once per release. Owned by the updater task.
+    #[serde(default)]
+    pub last_notified_update_version: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppConfig {
@@ -98,6 +114,9 @@ impl Default for AppConfig {
             parakeet_model_path: None,
             input_device: None,
             hud_position: None,
+            auto_check_updates: true,
+            skipped_update_version: None,
+            last_notified_update_version: None,
         }
     }
 }

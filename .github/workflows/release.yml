@@ -253,16 +253,14 @@ jobs:
           cp "$DMG_SRC" "$DMG_DEST"
           echo "DMG_PATH=$DMG_DEST" >> "$GITHUB_ENV"
 
-          if [[ "$SIGNING_MODE" != "notarized" ]]; then
-            ZIP_DEST="Whisp2-${VERSION}-aarch64.zip"
-            # ditto preserves symlinks and extended attributes within .app bundles
-            ditto -c -k --keepParent \
-              "target/release/bundle/macos/Whisp2.app" \
-              "$ZIP_DEST"
-            echo "ZIP_PATH=$ZIP_DEST" >> "$GITHUB_ENV"
-          else
-            echo "ZIP_PATH=" >> "$GITHUB_ENV"
-          fi
+          # Always ship the .zip + .sha256 archive (even for notarized builds)
+          # because Whisp's in-app auto-updater downloads and verifies it.
+          ZIP_DEST="Whisp2-${VERSION}-aarch64.zip"
+          # ditto preserves symlinks, xattrs, and signatures within .app bundles
+          ditto -c -k --keepParent \
+            "target/release/bundle/macos/Whisp2.app" \
+            "$ZIP_DEST"
+          echo "ZIP_PATH=$ZIP_DEST" >> "$GITHUB_ENV"
 
       - name: SHA-256 checksums
         run: |
