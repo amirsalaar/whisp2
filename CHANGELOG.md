@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
 ### Added
 - **In-app release notifications and one-click auto-update on macOS.** Whisp now
   checks GitHub Releases automatically in the background (15 seconds after
