@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Fixed
+- **Whisp no longer silently quits on macOS 27 after Siri or Apple Intelligence runs.**
+  On macOS 27, Apple Intelligence queries visible windows through `linkd`, which
+  misclassified an already-running ad-hoc-signed Whisp as a temporary background
+  launch and sent it a Quit Apple Event about a minute later — making the app
+  vanish from the menu bar with no crash report. Whisp now ignores spurious Quit
+  events from `linkd` while still honoring manual quits (menu bar Quit, Cmd+Q,
+  AppleScript) and macOS Log Out / Restart / Shut Down.
+
 ## [1.6.0] - 2026-08-26
 
 ### Added

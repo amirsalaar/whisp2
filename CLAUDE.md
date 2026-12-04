@@ -67,6 +67,7 @@ make ui-build     # tsc + vite build
 | `transcription/manager.rs` | Routes to the right provider; 3-attempt exponential-backoff retry |
 | `transcription/providers/` | `openai.rs` (also used for Groq), `gemini.rs`, `local_whisper.rs` |
 | `injection/text.rs` | macOS-only (`#[cfg(target_os = "macos")]`). CGEvent Unicode posting in 20-char UTF-16 chunks; terminal apps get longer delays |
+| `lifecycle.rs` | macOS-only (`#[cfg(target_os = "macos")]`). Adds `applicationShouldTerminate:` to `tao`'s `NSApplicationDelegate` to cancel spurious `aevt`/`quit` Apple Events from `/usr/libexec/linkd` (macOS 27+ Apple Intelligence idle reaper) while allowing user quits and system logout/restart/shutdown |
 | `hud/panel.rs` | NSPanel-based floating HUD window (separate from the settings WebView) |
 | `config/models.rs` | `AppConfig`, `TranscriptionProvider`, `RecordingMode`, `HotkeyTrigger` |
 | `config/persistence.rs` | JSON config at `~/Library/Application Support/com.whisp2.app/config.json` |

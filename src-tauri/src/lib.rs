@@ -34,6 +34,8 @@ pub mod transcription;
 pub mod app_context;
 #[cfg(target_os = "macos")]
 pub mod injection;
+#[cfg(target_os = "macos")]
+pub mod lifecycle;
 pub mod permissions;
 
 #[cfg(test)]
@@ -933,6 +935,7 @@ pub fn run() {
                 Manager,
             };
             builder = builder.setup(move |app| {
+                lifecycle::install_quit_guard();
                 let app_handle = app.handle().clone();
 
                 let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
