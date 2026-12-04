@@ -1,16 +1,20 @@
+@import "./tokens.css";
+
 /* The floating island. Rendered imperatively by src/hud.ts inside a transparent,
    always-on-top WebviewWindow — the class names here are the contract with that
    file, and `.hud-pill.<state>` matches `HudState::as_str` in panel.rs. */
 
 :root {
-  --pill-bg: rgba(18, 18, 20, 0.86);
-  --pill-bg-collapsed: rgba(255, 255, 255, 0.22);
-  --pill-border: rgba(255, 255, 255, 0.14);
-  --text-primary: rgba(255, 255, 255, 0.96);
-  --text-muted: rgba(255, 255, 255, 0.58);
-  --amber: rgb(230, 174, 61);
-  --danger: rgb(224, 89, 71);
-  --pill-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+  /* Warm obsidian glass matching Whisp's Warm Studio palette */
+  --pill-bg: rgba(22, 20, 18, 0.86);
+  --pill-bg-collapsed: rgba(242, 238, 232, 0.26);
+  --pill-border: rgba(255, 248, 236, 0.14);
+  --pill-refraction: inset 0 1px 0 rgba(255, 248, 236, 0.14);
+  --hud-text-primary: rgba(247, 244, 239, 0.96);
+  --hud-text-muted: rgba(242, 238, 232, 0.6);
+  --hud-amber: var(--studio-amber);
+  --hud-danger: var(--studio-danger);
+  --pill-shadow: 0 10px 28px rgba(12, 10, 8, 0.48), 0 2px 6px rgba(12, 10, 8, 0.28);
 }
 
 /* The window is a fixed 340x88 rect while the pill is much smaller, so the pill
@@ -27,40 +31,27 @@
   justify-content: center;
   box-sizing: border-box;
   border: 1px solid transparent;
-  border-radius: 999px;
-  /* The window is larger than the pill and fully transparent, so anything that
-     escapes the pill paints as bare glyphs on the desktop. A long failure message
-     in `.hud-status` is the realistic case. Clips inside the rounded rect; the
-     drop shadow is unaffected (box-shadow is drawn outside the border box). */
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  /* Springy width/height so state changes read as one object morphing rather
-     than separate pills swapping in. */
   transition:
-    width 0.26s cubic-bezier(0.34, 1.4, 0.64, 1),
-    height 0.26s cubic-bezier(0.34, 1.4, 0.64, 1),
+    width 0.26s var(--ease-spring),
+    height 0.26s var(--ease-spring),
     background-color 0.18s ease,
     border-color 0.18s ease,
     opacity 0.18s ease;
 }
 
-/* — collapsed-idle: a dim, click-through nub. The window ignores the cursor in
-     this state, so this must never look interactive. — */
+/* — collapsed-idle: a dim, click-through nub. Geometry mirrored by COLLAPSED_PILL
+     in hud/panel.rs, so keep 44x5 exact. — */
 .hud-pill.collapsed-idle {
   width: 44px;
   height: 5px;
   border-radius: 3px;
   background: var(--pill-bg-collapsed);
-  /* The nub is the *only* thing to aim at, and hovering now requires landing on
-     it — so it has to stay visible against an arbitrary desktop. Translucent
-     white alone disappears over a light wallpaper. The hairline dark shadow gives
-     it an edge on pale backgrounds while reading as depth on dark ones, so the nub
-     is legible either way without brightening it into something that looks
-     clickable. Purely visual: the size is mirrored by COLLAPSED_PILL in
-     hud/panel.rs, so changing the geometry here moves the hover target too. */
-  box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 0 0 0.5px rgba(12, 10, 8, 0.32), 0 1px 3px rgba(12, 10, 8, 0.35);
 }
 
-/* — expanded-idle — */
+/* — expanded-idle: geometry mirrored by EXPANDED_PILL (260x62) in panel.rs — */
 .hud-pill.expanded-idle {
   width: 260px;
   height: 62px;
@@ -68,15 +59,12 @@
   gap: 3px;
   padding: 0 20px;
   background: var(--pill-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-color: var(--pill-border);
   border-radius: 20px;
-  box-shadow: var(--pill-shadow);
+  box-shadow: var(--pill-shadow), var(--pill-refraction);
   cursor: grab;
-  /* Opening is faster than the shared 0.26s, and deliberately asymmetric with the
-     collapse. Hovering now means landing on a small nub, so the expansion is a
-     direct answer to an aimed gesture and has to feel immediate — it also absorbs
-     the proximity poll's sampling delay, which the user reads as part of the same
-     latency. Collapsing is nobody's goal, so it keeps the calmer default. */
   transition:
     width 0.19s cubic-bezier(0.22, 1.2, 0.36, 1),
     height 0.19s cubic-bezier(0.22, 1.2, 0.36, 1),
@@ -96,27 +84,30 @@
   gap: 10px;
   padding: 0 12px;
   background: var(--pill-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-color: var(--pill-border);
-  box-shadow: var(--pill-shadow);
+  box-shadow: var(--pill-shadow), var(--pill-refraction);
 }
 
-/* — processing / error: no controls, so the window is click-through here too. — */
+/* — processing / error — */
 .hud-pill.processing,
 .hud-pill.error {
   height: 44px;
   gap: 10px;
   padding: 0 18px;
   background: var(--pill-bg);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
   border-color: var(--pill-border);
-  box-shadow: var(--pill-shadow);
+  box-shadow: var(--pill-shadow), var(--pill-refraction);
 }
 
 .hud-pill.processing { width: 188px; }
 
 .hud-pill.error {
-  /* Wider: the caption is a real failure message, not a fixed word. */
   width: 316px;
-  border-color: var(--danger);
+  border-color: var(--hud-danger);
 }
 
 .hud-pill.hidden {
@@ -129,7 +120,7 @@
 .hud-title,
 .hud-subtitle,
 .hud-status {
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: var(--font-sans);
   letter-spacing: -0.01em;
   white-space: nowrap;
   user-select: none;
@@ -138,26 +129,21 @@
 .hud-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
 }
 
 .hud-subtitle {
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: var(--hud-text-muted);
 }
 
 .hud-status {
   font-size: 12.5px;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
-  /* A flex item defaults to `min-width: auto` and refuses to shrink below its
-     content, so without these the ellipsis never engages and a long error
-     message overflows the pill instead of being truncated. */
   min-width: 0;
   flex: 1;
-  /* `flex: 1` makes this the full remaining width, so the pill's own
-     `justify-content: center` no longer centers a short caption. */
   text-align: center;
 }
 
@@ -172,10 +158,8 @@
 }
 
 .waveform-bar {
-  border-radius: 999px;
-  background: var(--amber);
-  /* Just longer than the backend's 50ms publish interval, so consecutive levels
-     blend into continuous motion instead of stepping. */
+  border-radius: var(--radius-pill);
+  background: var(--hud-amber);
   transition: height 0.06s linear;
   flex-shrink: 0;
 }
@@ -190,38 +174,45 @@
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.26);
+  border: 1px solid rgba(255, 248, 236, 0.24);
   border-radius: 50%;
   background: none;
-  color: var(--text-primary);
+  color: var(--hud-text-primary);
   font-size: 11px;
   line-height: 1;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    transform 0.1s ease;
 }
 
 .hud-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.5);
+  background: rgba(255, 248, 236, 0.14);
+  border-color: rgba(255, 248, 236, 0.46);
+}
+
+.hud-btn:active {
+  transform: scale(0.92);
 }
 
 .hud-btn.stop {
   width: 30px;
   height: 30px;
-  background: var(--danger);
-  border-color: var(--danger);
+  background: var(--hud-danger);
+  border-color: var(--hud-danger);
 }
 
 .hud-btn.stop:hover {
-  background: rgb(240, 104, 86);
-  border-color: rgb(240, 104, 86);
+  background: #eb6d5d;
+  border-color: #eb6d5d;
 }
 
 .stop-square {
   width: 9px;
   height: 9px;
   border-radius: 2px;
-  background: #fff;
+  background: #ffffff;
 }
 
 /* ─── Processing / error indicators ────────────────────────────────────────── */
@@ -230,8 +221,8 @@
   flex-shrink: 0;
   width: 14px;
   height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.18);
-  border-top-color: var(--amber);
+  border: 2px solid rgba(255, 248, 236, 0.18);
+  border-top-color: var(--hud-amber);
   border-radius: 50%;
   animation: hud-spin 0.7s linear infinite;
 }
@@ -244,9 +235,9 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  background: var(--danger);
-  color: #fff;
-  font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--hud-danger);
+  color: #ffffff;
+  font: 600 11px/1 var(--font-sans);
 }
 
 @keyframes hud-spin {

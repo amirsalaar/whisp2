@@ -7,6 +7,17 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+- **Refreshed design system with System / Light / Dark themes and offline fonts.**
+  Unified Settings, Onboarding, and the floating island HUD under a single
+  warm stone-and-amber token system (`tokens.css`), added an **Appearance**
+  selector (`System` · `Light` · `Dark`) in Settings → Preferences, and bundled
+  `Geist` and `DM Serif Display` locally so typography renders cleanly even
+  offline. Settings now shows a sticky **Unsaved changes** bar with Discard and
+  Save actions, properly styled Diagnostics and Danger Zone cards, consistent
+  keyboard focus rings, tactile press feedback, tabular numerals, and warm
+  glassmorphism on the floating island.
+
 ## [1.7.0] - 2026-12-04
 
 ### Added

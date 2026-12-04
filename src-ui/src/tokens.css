@@ -1,0 +1,260 @@
+/* ============================================================================
+ * Whisp2 Design System Tokens
+ * Shared across Settings (App.css), Onboarding (Onboarding.css), and HUD (hud.css).
+ * Warm acoustic-instrument palette: stone neutrals, ink controls, amber signal.
+ * ============================================================================ */
+
+@font-face {
+  font-family: "DM Serif Display";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/dm-serif-display-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "DM Serif Display";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("./assets/fonts/dm-serif-display-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  src: url("./assets/fonts/geist-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ── Shared invariant tokens + Light Theme ("Warm Paper") ────────────────── */
+:root {
+  color-scheme: light;
+
+  /* Typography */
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-serif: "DM Serif Display", Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+
+  /* Radii scale */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* Z-index scale */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-overlay: 100;
+  --z-modal: 200;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur-med: 220ms;
+
+  /* Light surfaces (warm stone family) */
+  --bg: #f3f0eb;
+  --sidebar-bg: #e8e3db;
+  --card-bg: #fcfbf9;
+  --surface: #f5f2ed;
+  --surface-hover: #ede9e2;
+  --surface-recessed: #efeae2;
+
+  /* Borders */
+  --border: rgba(28, 25, 23, 0.08);
+  --border-strong: rgba(28, 25, 23, 0.14);
+  --border-hover: rgba(28, 25, 23, 0.24);
+  --card-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+
+  /* Ink / Text */
+  --text: #1c1917;
+  --text-muted: #6f6a63;
+  --text-subtle: #9e9890;
+
+  /* Interactive accents */
+  --accent: #1c1917;
+  --accent-hover: #332e2a;
+  --accent-fg: #fcfbf9;
+  --amber: #e8a928;
+  --amber-text: #a66b08;
+  --amber-soft: rgba(232, 169, 40, 0.14);
+
+  /* Semantic statuses */
+  --success: #217a47;
+  --success-bg: #eaf6ef;
+  --danger: #b83a2d;
+  --danger-hover: #9b2e22;
+  --danger-fill: #b83a2d;
+  --danger-fill-hover: #9b2e22;
+  --danger-bg: #fdf1ef;
+  --danger-border: rgba(184, 58, 45, 0.24);
+  --warning-bg: #fdf6e7;
+  --warning-border: rgba(200, 132, 18, 0.38);
+  --warning-text: #7a5200;
+
+  /* Controls */
+  --toggle-on: #1c1917;
+  --toggle-off: #cec9c1;
+  --toggle-knob: #ffffff;
+  --active-bg: rgba(28, 25, 23, 0.07);
+  --hover-bg: rgba(28, 25, 23, 0.045);
+  --section-label: #8a837a;
+
+  /* Tinted shadows */
+  --card-shadow: 0 1px 2px rgba(28, 25, 23, 0.05), 0 4px 12px rgba(28, 25, 23, 0.035);
+  --shadow-floating: 0 10px 30px rgba(28, 25, 23, 0.14), 0 2px 6px rgba(28, 25, 23, 0.08);
+  --focus-ring: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--amber);
+
+  /* Theme-aware select chevron */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236f6a63' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+
+  /* Subtle warm paper grain */
+  --grain-opacity: 0.022;
+
+  /* Warm dark obsidian tokens (always dark for HUD & Onboarding) */
+  --studio-bg: #141311;
+  --studio-surface: #1e1c19;
+  --studio-surface-hover: #272420;
+  --studio-border: rgba(255, 248, 236, 0.1);
+  --studio-border-strong: rgba(255, 248, 236, 0.18);
+  --studio-text: #f2eee8;
+  --studio-text-muted: rgba(242, 238, 232, 0.62);
+  --studio-text-subtle: rgba(242, 238, 232, 0.42);
+  --studio-amber: #e8a928;
+  --studio-danger: #df5b4b;
+  --studio-success: #4ecf7e;
+}
+
+/* ── Dark Theme ("Warm Studio") — explicit or System preference ──────────── */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #141311;
+  --sidebar-bg: #1a1815;
+  --card-bg: #201e1a;
+  --surface: #171512;
+  --surface-hover: #282520;
+  --surface-recessed: #12110f;
+
+  --border: rgba(255, 248, 236, 0.08);
+  --border-strong: rgba(255, 248, 236, 0.14);
+  --border-hover: rgba(255, 248, 236, 0.24);
+  --card-highlight: inset 0 1px 0 rgba(255, 248, 236, 0.06);
+
+  --text: #f2eee8;
+  --text-muted: #a39d94;
+  --text-subtle: #6e6961;
+
+  --accent: #f2eee8;
+  --accent-hover: #ded8ce;
+  --accent-fg: #141311;
+  --amber: #e8a928;
+  --amber-text: #f0bc4c;
+  --amber-soft: rgba(232, 169, 40, 0.16);
+
+  --success: #52d182;
+  --success-bg: rgba(82, 209, 130, 0.14);
+  --danger: #e86e60;
+  --danger-hover: #f28275;
+  --danger-fill: #bf3b2e;
+  --danger-fill-hover: #cf4537;
+  --danger-bg: rgba(232, 110, 96, 0.14);
+  --danger-border: rgba(227, 100, 85, 0.3);
+  --warning-bg: rgba(232, 169, 40, 0.12);
+  --warning-border: rgba(232, 169, 40, 0.32);
+  --warning-text: #f0bc4c;
+
+  --toggle-on: #e8a928;
+  --toggle-off: #35322c;
+  --toggle-knob: #fcfbf9;
+  --active-bg: rgba(255, 248, 236, 0.085);
+  --hover-bg: rgba(255, 248, 236, 0.05);
+  --section-label: #8a837a;
+
+  --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow-floating: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --focus-ring: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--amber);
+
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a39d94' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+
+  --grain-opacity: 0.032;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+
+    --bg: #141311;
+    --sidebar-bg: #1a1815;
+    --card-bg: #201e1a;
+    --surface: #171512;
+    --surface-hover: #282520;
+    --surface-recessed: #12110f;
+
+    --border: rgba(255, 248, 236, 0.08);
+    --border-strong: rgba(255, 248, 236, 0.14);
+    --border-hover: rgba(255, 248, 236, 0.24);
+    --card-highlight: inset 0 1px 0 rgba(255, 248, 236, 0.06);
+
+    --text: #f2eee8;
+    --text-muted: #a39d94;
+    --text-subtle: #6e6961;
+
+    --accent: #f2eee8;
+    --accent-hover: #ded8ce;
+    --accent-fg: #141311;
+    --amber: #e8a928;
+    --amber-text: #f0bc4c;
+    --amber-soft: rgba(232, 169, 40, 0.16);
+
+    --success: #52d182;
+    --success-bg: rgba(82, 209, 130, 0.14);
+    --danger: #e86e60;
+    --danger-hover: #f28275;
+    --danger-fill: #bf3b2e;
+    --danger-fill-hover: #cf4537;
+    --danger-bg: rgba(232, 110, 96, 0.14);
+    --danger-border: rgba(227, 100, 85, 0.3);
+    --warning-bg: rgba(232, 169, 40, 0.12);
+    --warning-border: rgba(232, 169, 40, 0.32);
+    --warning-text: #f0bc4c;
+
+    --toggle-on: #e8a928;
+    --toggle-off: #35322c;
+    --toggle-knob: #fcfbf9;
+    --active-bg: rgba(255, 248, 236, 0.085);
+    --hover-bg: rgba(255, 248, 236, 0.05);
+    --section-label: #8a837a;
+
+    --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.32), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-floating: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --focus-ring: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--amber);
+
+    --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a39d94' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+
+    --grain-opacity: 0.032;
+  }
+}

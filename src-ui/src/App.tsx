@@ -81,6 +81,22 @@ interface DownloadProgress {
 }
 
 type Tab = "settings" | "history" | "dictionary" | "permissions";
+type ThemePreference = "system" | "light" | "dark";
+
+function readStoredTheme(): ThemePreference {
+  const stored = localStorage.getItem("whisp_theme");
+  return stored === "light" || stored === "dark" ? stored : "system";
+}
+
+function applyTheme(theme: ThemePreference) {
+  if (theme === "light" || theme === "dark") {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("whisp_theme", theme);
+  } else {
+    delete document.documentElement.dataset.theme;
+    localStorage.removeItem("whisp_theme");
+  }
+}
 
 // Placeholder shown in an API-key field when a key is already stored, so we
 // never render the real secret. It is NOT a valid key — saveKey() refuses to
@@ -140,7 +156,7 @@ function Toggle({
   );
 }
 
-// ── Nav icons ─────────────────────────────────────────────
+// ── Nav icons (uniform 1.5px stroke weight) ───────────────
 function IconSettings() {
   return (
     <svg
@@ -149,15 +165,11 @@ function IconSettings() {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
+      <circle cx="8" cy="8" r="2.1" stroke="currentColor" strokeWidth="1.5" />
       <path
-        d="M8 10a2 2 0 100-4 2 2 0 000 4z"
+        d="M12.7 6.5l.8-1.4-1.4-1.4-1.4.8A4 4 0 009 3.8L8.7 2h-1.4L7 3.8a4 4 0 00-1.7.7l-1.4-.8L2.5 5.1l.8 1.4A4 4 0 002.6 8c0 .38.05.75.15 1.1l-.75 1.35 1.4 1.4 1.35-.75c.52.35 1.1.6 1.72.73L6.8 13.8h2.4l.3-1.97c.62-.13 1.2-.38 1.72-.73l1.35.75 1.4-1.4-.75-1.35A4 4 0 0013.4 8c0-.54-.1-1.06-.27-1.5h-.43z"
         stroke="currentColor"
-        strokeWidth="1.3"
-      />
-      <path
-        d="M12.7 6.5l.8-1.4-1.4-1.4-1.4.8A4 4 0 009 3.8L8.7 2h-2l-.3 1.8a4 4 0 00-1.7.7l-1.4-.8L1.9 5.1l.8 1.4A4 4 0 002.5 8c0 .38.05.75.15 1.1l-.79 1.35 1.41 1.41 1.35-.79c.52.35 1.1.6 1.72.73L6.68 14h2.64l.29-1.2c.62-.13 1.2-.38 1.72-.73l1.35.79 1.41-1.41-.79-1.35A4 4 0 0013.5 8c0-.54-.1-1.06-.27-1.5h-.53z"
-        stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.5"
         strokeLinejoin="round"
       />
     </svg>
@@ -172,11 +184,11 @@ function IconHistory() {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.3" />
+      <circle cx="8" cy="8" r="5.5" stroke="currentColor" strokeWidth="1.5" />
       <path
-        d="M8 5.5V8l1.5 1.5"
+        d="M8 5.2V8l1.8 1.6"
         stroke="currentColor"
-        strokeWidth="1.3"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -192,15 +204,19 @@ function IconDict() {
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
     >
-      <path
-        d="M4 2h7a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1V3a1 1 0 011-1z"
+      <rect
+        x="3"
+        y="2"
+        width="10"
+        height="12"
+        rx="1.5"
         stroke="currentColor"
-        strokeWidth="1.3"
+        strokeWidth="1.5"
       />
       <path
         d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3"
         stroke="currentColor"
-        strokeWidth="1.2"
+        strokeWidth="1.5"
         strokeLinecap="round"
       />
     </svg>
@@ -216,17 +232,37 @@ function IconShield() {
       xmlns="http://www.w3.org/2000/svg"
     >
       <path
-        d="M8 1.5L2.5 3.5v4c0 3 2.3 5.3 5.5 6.5 3.2-1.2 5.5-3.5 5.5-6.5v-4L8 1.5z"
+        d="M8 1.75L2.75 3.75v3.9c0 2.9 2.2 5.1 5.25 6.35 3.05-1.25 5.25-3.45 5.25-6.35v-3.9L8 1.75z"
         stroke="currentColor"
-        strokeWidth="1.3"
+        strokeWidth="1.5"
         strokeLinejoin="round"
       />
       <path
-        d="M5.5 8l1.5 1.5L10.5 6"
+        d="M5.75 8.1l1.5 1.5 3-3"
         stroke="currentColor"
-        strokeWidth="1.3"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function IconClose() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      <path
+        d="M4.5 4.5l7 7M11.5 4.5l-7 7"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
       />
     </svg>
   );
@@ -237,7 +273,9 @@ export default function App() {
     () => localStorage.getItem("whisp_onboarding_done") !== "1",
   );
   const [tab, setTab] = useState<Tab>("settings");
+  const [theme, setTheme] = useState<ThemePreference>(() => readStoredTheme());
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [savedConfig, setSavedConfig] = useState<AppConfig | null>(null);
   const [openaiKey, setOpenaiKey] = useState("");
   const [openaiKeyMasked, setOpenaiKeyMasked] = useState(true);
   const [groqKey, setGroqKey] = useState("");
@@ -351,7 +389,10 @@ export default function App() {
         }
       });
     });
-    invoke<AppConfig>("get_config").then(setConfig);
+    invoke<AppConfig>("get_config").then((c) => {
+      setConfig(c);
+      setSavedConfig(c);
+    });
     invoke<string | null>("get_api_key", { keyName: "openai_api_key" }).then(
       (k) => k && setOpenaiKey(MASKED_KEY),
     );
@@ -462,13 +503,19 @@ export default function App() {
     setSaving(true);
     try {
       await invoke("set_config", { config });
-      setStatusMsg("Saved.");
-      trackTimeout(() => setStatusMsg(""), 2000);
+      setSavedConfig(config);
+      setStatusMsg("Settings saved.");
+      trackTimeout(() => setStatusMsg(""), 2200);
     } catch (e) {
       setStatusMsg(`Error: ${e}`);
     } finally {
       setSaving(false);
     }
+  }
+
+  function handleThemeChange(next: ThemePreference) {
+    setTheme(next);
+    applyTheme(next);
   }
 
   async function saveKey(keyName: string, value: string, onSaved: () => void) {
@@ -510,6 +557,7 @@ export default function App() {
       const updated = { ...config, local_whisper_model_path: path };
       setConfig(updated);
       await invoke("set_config", { config: updated });
+      setSavedConfig(updated);
     } catch (e) {
       if (String(e) !== "Download aborted") {
         setStatusMsg(`Download failed: ${e}`);
@@ -526,6 +574,7 @@ export default function App() {
     const updated = { ...config, local_whisper_model_path: m.filename };
     setConfig(updated);
     await invoke("set_config", { config: updated });
+    setSavedConfig(updated);
   }
 
   async function downloadParakeetModel(name: string) {
@@ -540,6 +589,7 @@ export default function App() {
       const updated = { ...config, parakeet_model_path: dir };
       setConfig(updated);
       await invoke("set_config", { config: updated });
+      setSavedConfig(updated);
     } catch (e) {
       if (String(e) !== "Download aborted") {
         setStatusMsg(`Download failed: ${e}`);
@@ -556,6 +606,7 @@ export default function App() {
     const updated = { ...config, parakeet_model_path: m.filename };
     setConfig(updated);
     await invoke("set_config", { config: updated });
+    setSavedConfig(updated);
   }
 
   async function clearHistory() {
@@ -650,6 +701,7 @@ export default function App() {
       await invoke("reset_app_data");
       const fresh = await invoke<AppConfig>("get_config");
       setConfig(fresh);
+      setSavedConfig(fresh);
       setHistory([]);
       setOpenaiKey("");
       setGroqKey("");
@@ -741,13 +793,20 @@ export default function App() {
         onComplete={() => {
           localStorage.setItem("whisp_onboarding_done", "1");
           setShowOnboarding(false);
-          invoke<AppConfig>("get_config").then(setConfig);
+          invoke<AppConfig>("get_config").then((c) => {
+      setConfig(c);
+      setSavedConfig(c);
+    });
         }}
       />
     );
   }
 
   if (!config) return <div className="loading">Loading…</div>;
+
+  const hasUnsavedChanges =
+    savedConfig !== null &&
+    JSON.stringify(config) !== JSON.stringify(savedConfig);
 
   const filteredHistory = history.filter(
     (e) =>
@@ -884,6 +943,7 @@ export default function App() {
 
       {/* ── Content ── */}
       <main className="content">
+        <div className="content-inner">
         {!isIos && pendingUpdate && !updateBannerDismissed && (
           <div className="update-banner">
             <div className="update-banner-top">
@@ -898,8 +958,9 @@ export default function App() {
                   className="btn-ghost update-dismiss-btn"
                   onClick={() => setUpdateBannerDismissed(true)}
                   title="Remind me later"
+                  aria-label="Remind me later"
                 >
-                  ✕
+                  <IconClose />
                 </button>
               )}
             </div>
@@ -1303,14 +1364,11 @@ export default function App() {
                   </div>
                 )}
                 {config.provider === "parakeet" && showParakeetLangs && (
-                  <div className="settings-row">
-                    <div className="row-desc" style={{ lineHeight: 1.6 }}>
-                      {PARAKEET_LANGUAGES.join(", ")}.
-                      <br />
-                      Non-European languages (Farsi, Arabic, Chinese, Japanese,
-                      …) are not supported — use OpenAI Whisper or Groq for
-                      those.
-                    </div>
+                  <div className="parakeet-langs-row">
+                    {PARAKEET_LANGUAGES.join(", ")}.
+                    <br />
+                    Non-European languages (Farsi, Arabic, Chinese, Japanese, …)
+                    are not supported — use OpenAI Whisper or Groq for those.
                   </div>
                 )}
               </div>
@@ -1564,6 +1622,34 @@ export default function App() {
             <div className="section-group">
               <div className="section-label">Preferences</div>
               <div className="settings-card">
+                <div className="settings-row">
+                  <div className="row-label">
+                    <span className="row-title">Appearance</span>
+                    <span className="row-desc">
+                      Match macOS or lock to Light or Dark
+                    </span>
+                  </div>
+                  <div className="row-control">
+                    <div
+                      className="segmented"
+                      role="radiogroup"
+                      aria-label="Appearance"
+                    >
+                      {(["system", "light", "dark"] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="radio"
+                          aria-checked={theme === opt}
+                          className={`segmented-btn${theme === opt ? " active" : ""}`}
+                          onClick={() => handleThemeChange(opt)}
+                        >
+                          {opt.charAt(0).toUpperCase() + opt.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
                 {!isIos && (
                   <div className="settings-row">
                     <div className="row-label">
@@ -1672,10 +1758,7 @@ export default function App() {
                             : "Checks GitHub Releases automatically in the background.")}
                       </span>
                     </div>
-                    <div
-                      className="row-control"
-                      style={{ display: "flex", gap: 8 }}
-                    >
+                    <div className="row-control">
                       {pendingUpdate && pendingUpdate.can_auto_update && (
                         <button
                           className="btn-primary"
@@ -1731,10 +1814,7 @@ export default function App() {
                     </div>
                   </div>
                   {installShortcutMsg && (
-                    <div
-                      className="settings-row"
-                      style={{ paddingTop: 0, color: "var(--text-secondary, #888)", fontSize: 13 }}
-                    >
+                    <div className="settings-row settings-row--note">
                       {installShortcutMsg}
                     </div>
                   )}
@@ -1742,140 +1822,164 @@ export default function App() {
               </div>
             )}
 
-            <div className="save-row">
-              <button
-                className="btn-primary"
-                onClick={saveConfig}
-                disabled={saving}
-              >
-                {saving ? "Saving…" : "Save Settings"}
-              </button>
-              {statusMsg && <span className="status">{statusMsg}</span>}
-            </div>
-
             {!isIos && (
-              <div className="settings-section">
-                <div className="section-header">
-                  <h2 className="section-title">Diagnostics</h2>
-                </div>
-                <div className="settings-row">
-                  <div className="row-label">
-                    <div className="label-text">Application logs</div>
-                    <div className="label-hint">
-                      If something fails, open the logs and paste them into a
-                      GitHub issue. Logs are stored locally (kept 30 days) —
-                      nothing is uploaded.
+              <div className="section-group">
+                <div className="section-label">Diagnostics</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="row-label">
+                      <span className="row-title">Application logs</span>
+                      <span className="row-desc">
+                        If something fails, open the logs and paste them into a
+                        GitHub issue. Logs are stored locally (kept 30 days) —
+                        nothing is uploaded.
+                      </span>
+                    </div>
+                    <div className="row-control">
+                      <button className="btn-secondary" onClick={loadDesktopLog}>
+                        View Logs
+                      </button>
+                      <button className="btn-secondary" onClick={openLogFolder}>
+                        Open Folder
+                      </button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button className="btn-secondary" onClick={loadDesktopLog}>
-                      View Logs
-                    </button>
-                    <button className="btn-secondary" onClick={openLogFolder}>
-                      Open Folder
-                    </button>
-                  </div>
-                </div>
-                {desktopLog !== null && (
-                  <div className="settings-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                    <textarea
-                      readOnly
-                      value={desktopLog}
-                      style={{
-                        width: "100%",
-                        minHeight: 200,
-                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                        fontSize: 11,
-                        padding: 8,
-                        whiteSpace: "pre",
-                      }}
-                    />
-                    <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
-                      <button className="btn-secondary" onClick={copyDesktopLog}>
-                        Copy
-                      </button>
-                      <button className="btn-secondary" onClick={() => setDesktopLog(null)}>
-                        Hide
-                      </button>
-                      {desktopLogStatus && <span className="status">{desktopLogStatus}</span>}
+                  {desktopLog !== null && (
+                    <div className="settings-row settings-row--stacked">
+                      <textarea
+                        className="log-textarea"
+                        readOnly
+                        value={desktopLog}
+                      />
+                      <div className="log-toolbar">
+                        <button
+                          className="btn-secondary"
+                          onClick={copyDesktopLog}
+                        >
+                          Copy
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          onClick={() => setDesktopLog(null)}
+                        >
+                          Hide
+                        </button>
+                        {desktopLogStatus && (
+                          <span className="status">{desktopLogStatus}</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
 
             {isIos && (
-              <div className="settings-section">
-                <div className="section-header">
-                  <h2 className="section-title">Diagnostics</h2>
-                </div>
-                <div className="settings-row">
-                  <div className="row-label">
-                    <div className="label-text">On-device log</div>
-                    <div className="label-hint">
-                      If recording silently fails ("unknown error" or no
-                      transcription), open the log and paste it into a GitHub
-                      issue. The log is stored locally — nothing is uploaded.
+              <div className="section-group">
+                <div className="section-label">Diagnostics</div>
+                <div className="settings-card">
+                  <div className="settings-row">
+                    <div className="row-label">
+                      <span className="row-title">On-device log</span>
+                      <span className="row-desc">
+                        If recording silently fails (&quot;unknown error&quot; or
+                        no transcription), open the log and paste it into a
+                        GitHub issue. The log is stored locally — nothing is
+                        uploaded.
+                      </span>
+                    </div>
+                    <div className="row-control">
+                      <button className="btn-secondary" onClick={loadIosLog}>
+                        View Logs
+                      </button>
+                      <button className="btn-secondary" onClick={clearIosLog}>
+                        Clear
+                      </button>
                     </div>
                   </div>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button className="btn-secondary" onClick={loadIosLog}>
-                      View Logs
-                    </button>
-                    <button className="btn-secondary" onClick={clearIosLog}>
-                      Clear
-                    </button>
-                  </div>
-                </div>
-                {iosLog !== null && (
-                  <div className="settings-row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-                    <textarea
-                      readOnly
-                      value={iosLog}
-                      style={{
-                        width: "100%",
-                        minHeight: 200,
-                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
-                        fontSize: 11,
-                        padding: 8,
-                        whiteSpace: "pre",
-                      }}
-                    />
-                    <div style={{ display: "flex", gap: 8, marginTop: 8, alignItems: "center" }}>
-                      <button className="btn-secondary" onClick={copyIosLog}>
-                        Copy
-                      </button>
-                      <button className="btn-secondary" onClick={() => setIosLog(null)}>
-                        Hide
-                      </button>
-                      {iosLogStatus && <span className="status">{iosLogStatus}</span>}
+                  {iosLog !== null && (
+                    <div className="settings-row settings-row--stacked">
+                      <textarea
+                        className="log-textarea"
+                        readOnly
+                        value={iosLog}
+                      />
+                      <div className="log-toolbar">
+                        <button className="btn-secondary" onClick={copyIosLog}>
+                          Copy
+                        </button>
+                        <button
+                          className="btn-secondary"
+                          onClick={() => setIosLog(null)}
+                        >
+                          Hide
+                        </button>
+                        {iosLogStatus && (
+                          <span className="status">{iosLogStatus}</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
             )}
 
-            <div className="settings-section danger-zone">
-              <div className="section-header">
-                <h2 className="section-title">Danger Zone</h2>
+            <div className="section-group">
+              <div className="section-label section-label--danger">
+                Danger Zone
               </div>
-              <div className="settings-row">
-                <div className="row-label">
-                  <div className="label-text">Reset all app data</div>
-                  <div className="label-hint">
-                    Deletes downloaded models, history, settings, and API keys.
-                    Returns the app to a fresh-install state.
+              <div className="settings-card settings-card--danger">
+                <div className="settings-row">
+                  <div className="row-label">
+                    <span className="row-title">Reset all app data</span>
+                    <span className="row-desc">
+                      Deletes downloaded models, history, settings, and API
+                      keys. Returns the app to a fresh-install state.
+                    </span>
+                  </div>
+                  <div className="row-control">
+                    <button
+                      className="btn-danger"
+                      onClick={resetAppData}
+                      disabled={saving}
+                    >
+                      Reset Everything
+                    </button>
                   </div>
                 </div>
-                <button
-                  className="btn-danger"
-                  onClick={resetAppData}
-                  disabled={saving}
-                >
-                  Reset Everything
-                </button>
               </div>
             </div>
+
+            {hasUnsavedChanges ? (
+              <div className="save-bar" role="status">
+                <span className="save-bar-label">
+                  <span className="save-bar-dot" />
+                  Unsaved changes
+                </span>
+                <div className="save-bar-actions">
+                  <button
+                    className="btn-secondary"
+                    onClick={() => savedConfig && setConfig(savedConfig)}
+                    disabled={saving}
+                  >
+                    Discard
+                  </button>
+                  <button
+                    className="btn-primary"
+                    onClick={saveConfig}
+                    disabled={saving}
+                  >
+                    {saving ? "Saving…" : "Save Settings"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              statusMsg && (
+                <div className="save-status-row">
+                  <span className="status">{statusMsg}</span>
+                </div>
+              )
+            )}
           </>
         )}
 
@@ -1928,8 +2032,9 @@ export default function App() {
                       <button
                         className="delete-btn"
                         onClick={() => deleteEntry(entry.id)}
+                        aria-label="Delete entry"
                       >
-                        ✕
+                        <IconClose />
                       </button>
                     </div>
                   </li>
@@ -1983,11 +2088,11 @@ export default function App() {
                     <span className="dict-arrow">→</span>
                     <span className="dict-to">{entry.to}</span>
                     <button
-                      className="delete-btn"
-                      style={{ marginLeft: "auto" }}
+                      className="delete-btn delete-btn--end"
                       onClick={() => removeEntry(entry.from)}
+                      aria-label={`Remove ${entry.from}`}
                     >
-                      ✕
+                      <IconClose />
                     </button>
                   </div>
                 ))}
@@ -2151,6 +2256,7 @@ export default function App() {
           </>
         )}
         {isIos && <div className="ios-scroll-spacer" />}
+        </div>
       </main>
 
       {/* ── iOS bottom bar ── */}
