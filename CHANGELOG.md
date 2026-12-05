@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-04
+
 ### Changed
 - **Refreshed design system with System / Light / Dark themes and offline fonts.**
   Unified Settings, Onboarding, and the floating island HUD under a single
