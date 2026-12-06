@@ -756,14 +756,14 @@ fn read_bundle_team_id(bundle: &Path) -> Option<String> {
     extract_team_identifier_from_codesign_output(&stderr)
 }
 
-/// Builds an Apple Developer ID Application designated requirement string,
-/// pinning `com.whisp2.app`, Apple Developer ID CA/leaf OIDs, and (when the
-/// currently installed bundle has a Team ID) the exact `subject.OU`.
+/// Builds an Apple Developer ID Application inline designated requirement for
+/// `codesign --verify -R`. The leading `=` instructs `codesign` to parse the
+/// argument as an inline requirement expression rather than a file path.
 fn codesign_requirement(team_id: Option<&str>) -> String {
     let base = format!(
-        "anchor apple generic and identifier \"{EXPECTED_BUNDLE_ID}\" \
+        "=anchor apple generic and identifier \"{EXPECTED_BUNDLE_ID}\" \
          and certificate 1[field.1.2.840.113635.100.6.2.6] \
-         and certificate leaf[field.1.2.840.113635.100.6.13]"
+         and certificate leaf[field.1.2.840.113635.100.6.1.13]"
     );
     match team_id {
         Some(tid) => format!("{base} and certificate leaf[subject.OU] = \"{tid}\""),
@@ -1144,9 +1144,31 @@ mod tests {
             extract_team_identifier_from_codesign_output("TeamIdentifier=not set\n"),
             None
         );
-        let req = codesign_requirement(Some("95865DATRD"));
-        assert!(req.contains("identifier \"com.whisp2.app\""));
-        assert!(req.contains("subject.OU] = \"95865DATRD\""));
+
+        for req in [codesign_requirement(Some("95865DATRD")), codesign_requirement(None)] {
+            assert!(
+                req.starts_with('='),
+                "codesign -R requires a leading '=' for inline requirements, got: {req}"
+            );
+            assert!(req.contains("identifier \"com.whisp2.app\""));
+            assert!(req.contains("field.1.2.840.113635.100.6.2.6"));
+            assert!(req.contains("field.1.2.840.113635.100.6.1.13"));
+
+            // Compile the requirement with macOS's real Security framework parser
+            // (`csreq`) so syntax or prefix regressions fail immediately in CI.
+            let out = std::process::Command::new("/usr/bin/csreq")
+                .args(["-r", &req, "-t"])
+                .output()
+                .expect("failed to invoke /usr/bin/csreq");
+            assert!(
+                out.status.success(),
+                "csreq rejected requirement '{req}': {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        let pinned = codesign_requirement(Some("95865DATRD"));
+        assert!(pinned.contains("subject.OU] = \"95865DATRD\""));
     }
 
     #[test]

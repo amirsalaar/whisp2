@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-06
+
+### Fixed
+- **macOS auto-updater Developer ID signature verification.** Added the required leading `=` prefix for inline `codesign --verify -R` requirement expressions (fixing `No such file or directory / invalid requirement specification`), corrected the Apple Developer ID Application leaf certificate OID to `1.2.840.113635.100.6.1.13`, and added a macOS `csreq` regression test so future requirement changes are compiled and verified in CI.
+
 ## [1.10.0] - 2026-12-06
 
 ### Changed
