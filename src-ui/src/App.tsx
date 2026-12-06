@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import "./App.css";
 import Onboarding from "./Onboarding";
@@ -132,6 +133,16 @@ function readStoredTheme(): ThemePreference {
   return stored === "light" || stored === "dark" ? stored : "system";
 }
 
+function syncNativeWindowTheme(theme: ThemePreference) {
+  try {
+    void getCurrentWindow()
+      .setTheme(theme === "system" ? null : theme)
+      .catch(() => {});
+  } catch {
+    // Non-Tauri browser preview or mobile target — no native desktop window.
+  }
+}
+
 function applyTheme(theme: ThemePreference) {
   if (theme === "light" || theme === "dark") {
     document.documentElement.dataset.theme = theme;
@@ -140,6 +151,7 @@ function applyTheme(theme: ThemePreference) {
     delete document.documentElement.dataset.theme;
     localStorage.removeItem("whisp_theme");
   }
+  syncNativeWindowTheme(theme);
 }
 
 // Placeholder shown in an API-key field when a key is already stored, so we
@@ -374,6 +386,10 @@ export default function App() {
   );
   const [tab, setTab] = useState<Tab>("settings");
   const [theme, setTheme] = useState<ThemePreference>(() => readStoredTheme());
+
+  useEffect(() => {
+    syncNativeWindowTheme(theme);
+  }, [theme]);
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [savedConfig, setSavedConfig] = useState<AppConfig | null>(null);
   const [openaiKey, setOpenaiKey] = useState("");

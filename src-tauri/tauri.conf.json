@@ -10,8 +10,13 @@
         "title": "Whisp2 Settings",
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "width": 820,
-        "height": 660,
+        "transparent": true,
+        "windowEffects": {
+          "effects": ["underWindowBackground"],
+          "state": "active"
+        },
+        "width": 860,
+        "height": 680,
         "minWidth": 720,
         "minHeight": 560,
         "visible": false,

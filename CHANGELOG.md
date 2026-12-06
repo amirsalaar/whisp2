@@ -7,6 +7,11 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-06
+
+### Changed
+- **True macOS 26 Liquid Glass redesign across Settings, Onboarding, and the floating HUD.** Enabled native macOS `NSVisualEffectView` window vibrancy (`transparent: true`, `underWindowBackground`) behind Settings with automatic native Light/Dark/System appearance syncing, replaced the warm beige palette and full-height sidebar divider with a floating rounded Liquid Glass sidebar (`18px` radius), pure cool-neutral specular glass cards, `32px` pill triggers and capsule segmented controls, asymmetric origin-aware glass popovers (`160ms` enter / `110ms` exit), a luminous smoked Liquid Glass Whisper HUD lens, and a unified geometric sans Liquid Glass onboarding stage with tactile glass keycaps.
+
 ## [1.9.3] - 2026-12-06
 
 ### Security

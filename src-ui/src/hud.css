@@ -1,21 +1,29 @@
 @import "./tokens.css";
 
 /* ============================================================================
- * Whisp Floating Island — Whisper Slimline Ribbon
- * Persistent translucent capsule inside a transparent 340×88 WebviewWindow.
+ * Whisp Floating Island — macOS 26 Liquid Glass Whisper Capsule
+ * Persistent optical glass lens inside a transparent 340×88 WebviewWindow.
  * `.hud-pill.<state>` stays in lockstep with `HudState::as_str` in panel.rs.
  * ============================================================================ */
 
 :root {
-  --pill-bg: rgba(20, 19, 17, 0.78);
-  --pill-bg-collapsed: rgba(242, 238, 232, 0.24);
-  --pill-border: rgba(255, 255, 255, 0.11);
-  --pill-refraction: inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
-  --hud-text-primary: rgba(247, 244, 239, 0.94);
-  --hud-text-muted: rgba(242, 238, 232, 0.54);
+  --pill-bg: linear-gradient(
+    180deg,
+    rgba(36, 40, 48, 0.72) 0%,
+    rgba(16, 18, 22, 0.68) 100%
+  );
+  --pill-bg-collapsed: rgba(245, 247, 250, 0.28);
+  --pill-border: rgba(255, 255, 255, 0.16);
+  --pill-refraction:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08);
+  --hud-text-primary: rgba(248, 250, 252, 0.96);
+  --hud-text-muted: rgba(226, 232, 240, 0.58);
   --hud-amber: var(--studio-amber);
-  --hud-danger: #ef6757;
-  --pill-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
+  --hud-danger: #f87171;
+  --pill-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.36),
+    0 2px 6px rgba(0, 0, 0, 0.22);
 }
 
 /* Anchored to bottom-center of the 340×88 window so the pill grows upward
@@ -30,11 +38,11 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  border: 1px solid var(--pill-border);
+  border: 0.5px solid var(--pill-border);
   border-radius: var(--radius-pill);
   background: var(--pill-bg);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(18px) saturate(190%);
+  -webkit-backdrop-filter: blur(18px) saturate(190%);
   box-shadow: var(--pill-shadow), var(--pill-refraction);
   overflow: hidden;
   font-family: var(--font-sans);
@@ -53,15 +61,17 @@
   width: 44px;
   height: 5px;
   background: var(--pill-bg-collapsed);
-  border-color: rgba(255, 255, 255, 0.14);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.26);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.24),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.4);
 }
 
 /* — expanded-idle: geometry mirrored by EXPANDED_PILL (260×62) in panel.rs — */
 .hud-pill.expanded-idle {
   width: 260px;
   height: 62px;
-  border-radius: 18px;
+  border-radius: 22px;
   padding: 0 20px;
   cursor: grab;
 }
@@ -71,7 +81,7 @@
   cursor: grabbing;
 }
 
-/* — recording-controls: featherweight 36px slimline ribbon — */
+/* — recording-controls: featherweight 36px slimline glass lens — */
 .hud-pill.recording-controls {
   width: 194px;
   height: 36px;
@@ -91,7 +101,7 @@
   width: 306px;
   height: 38px;
   padding: 0 14px;
-  border-color: rgba(238, 108, 94, 0.42);
+  border-color: rgba(248, 113, 113, 0.45);
 }
 
 .hud-pill.hidden {
@@ -132,7 +142,7 @@
 
 .hud-title {
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 550;
   color: var(--hud-text-primary);
 }
 
@@ -160,21 +170,21 @@
   border-radius: 50%;
   border: none;
   background: transparent;
-  color: rgba(242, 238, 232, 0.54);
+  color: rgba(226, 232, 240, 0.58);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    color 140ms ease,
-    background-color 140ms ease,
+    color 130ms ease,
+    background-color 130ms ease,
     transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .hud-ghost-btn:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.14);
     color: #ffffff;
   }
 }
@@ -188,21 +198,21 @@
   height: 22px;
   padding: 0;
   border-radius: 50%;
-  border: 1.5px solid rgba(238, 108, 94, 0.55);
-  background: rgba(238, 108, 94, 0.16);
+  border: 1.5px solid rgba(248, 113, 113, 0.58);
+  background: rgba(248, 113, 113, 0.18);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    background-color 140ms ease,
+    background-color 130ms ease,
     transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .hud-stop-btn:hover {
-    background: rgba(238, 108, 94, 0.3);
+    background: rgba(248, 113, 113, 0.34);
   }
 }
 
@@ -213,7 +223,7 @@
 .hud-stop-dot {
   width: 7px;
   height: 7px;
-  border-radius: 1.5px;
+  border-radius: 2px;
   background: var(--hud-danger);
 }
 
@@ -232,7 +242,7 @@
 .hud-status {
   font-size: 12px;
   font-weight: 500;
-  color: rgba(247, 244, 239, 0.88);
+  color: rgba(248, 250, 252, 0.9);
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
@@ -252,7 +262,7 @@
 }
 
 .hud-err-text {
-  color: rgba(247, 244, 239, 0.92);
+  color: rgba(248, 250, 252, 0.94);
 }
 
 /* ─── Accessibility ────────────────────────────────────────────────────────── */
@@ -287,6 +297,6 @@
   .hud-pill {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
-    background: #1a1917;
+    background: #14161b;
   }
 }

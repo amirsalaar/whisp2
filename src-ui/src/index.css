@@ -1,11 +1,11 @@
 @import "./tokens.css";
 
-/* Reset — App.css owns layout and component styles */
+/* Reset — App.css owns layout and Liquid Glass shell */
 html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg);
+  background: transparent;
 }
 #root {
   width: 100%;

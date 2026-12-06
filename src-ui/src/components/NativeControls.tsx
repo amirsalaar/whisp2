@@ -171,7 +171,7 @@ export function NativeSegmented<T extends string>({
         className="native-seg-thumb"
         aria-hidden="true"
         style={{
-          width: `calc((100% - 4px) / ${options.length})`,
+          width: `calc((100% - 6px) / ${options.length})`,
           transform: `translateX(${activeIdx * 100}%)`,
         }}
       />
