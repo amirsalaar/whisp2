@@ -111,7 +111,7 @@ Other useful commands:
 make test      # Rust unit tests
 make check     # Fast type-check (no link)
 make lint-rs   # Clippy
-make ui-lint   # ESLint
+make ui-lint   # Oxlint
 make fmt       # rustfmt
 ```
 

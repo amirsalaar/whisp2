@@ -30,7 +30,7 @@ ui-dev:
 ui-build:
 	$(NPM) run build
 
-# ESLint
+# Oxlint
 ui-lint:
 	$(NPM) run lint
 

@@ -16,7 +16,7 @@ make build        # Production .app bundle → src-tauri/target/release/bundle/
 make test         # Run Rust unit tests
 make check        # Fast type-check (cargo check, no linking)
 make lint-rs      # Clippy with -D warnings
-make ui-lint      # ESLint on src-ui
+make ui-lint      # Oxlint on src-ui
 make fmt          # rustfmt
 make clean        # Remove all build artifacts
 make ui-install   # npm install in src-ui

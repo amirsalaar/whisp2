@@ -7,6 +7,20 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.9.1] - 2026-12-06
+
+### Changed
+- **Accessible Base UI primitives across Settings and Onboarding.** Replaced
+  hand-rolled dropdowns, toggles, segmented controls, radio grids, and the
+  paste-ready modal with unstyled `@base-ui/react` primitives (`Select`,
+  `Switch`, `RadioGroup`, `Dialog`) for full keyboard navigation, typeahead,
+  roving tabindex, focus trapping, Escape dismissal, and collision-aware
+  portaled popovers while preserving the native macOS styling.
+- **Native Go + Rust frontend toolchain.** Upgraded `src-ui` to TypeScript 7
+  (`tsc` native Go compiler) and replaced ESLint with Oxlint (Rust), pairing
+  with Vite 8 (Rolldown/Oxc) and trimming frontend dependencies from 167 to 42
+  packages.
+
 ## [1.9.0] - 2026-12-06
 
 ### Changed
