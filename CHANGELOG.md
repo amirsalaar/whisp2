@@ -7,6 +7,34 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-06
+
+### Changed
+- **Native macOS Settings window and controls.** Upgraded the desktop Settings
+  window with an overlay titlebar, frosted sidebar with a sliding active-tab
+  indicator, translucent sticky header, grouped inset cards, and a floating
+  translucent Save bar. Replaced default browser selects, toggles, segmented
+  controls, and the Reset button with native-feeling macOS controls, including
+  trigger-anchored popovers and a hold-to-confirm Reset button.
+- **Whisper slimline floating HUD.** Rebuilt the floating island as a single
+  continuous capsule that morphs smoothly between resting, listening,
+  transcribing, and error states with a live dual-layer sine ribbon that
+  responds to speech and idles cleanly when silent.
+- **Redesigned 7-step onboarding flow.** Replaced the initial setup screens
+  with an editorial Welcome stage, live waveform preview, side-by-side local
+  and cloud engine cards with Speed and Privacy ratings, interactive Mac keycap
+  hotkey selection, and a live hold-to-test dictation ribbon on completion.
+
+### Fixed
+- **Layout resilience for long versions, paths, and large histories.** Long
+  prerelease version strings and narrow 720 px windows no longer overflow the
+  sidebar pill, update banner, or Automatic Updates row; custom model paths
+  middle-truncate so the `.bin` filename stays visible; History now paginates
+  large logs (50 entries at a time), clamps long dictations with an expand
+  toggle, formats numbers and singular/plural word counts cleanly, and guards
+  invalid timestamps; Dictionary rows wrap long strings cleanly; and sidebar
+  and popover layout now mirror properly in right-to-left locales.
+
 ## [1.8.1] - 2026-12-05
 
 ### Changed

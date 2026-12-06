@@ -1,8 +1,8 @@
-// The floating island: an always-on-top pill that shows dictation state next to
-// whatever app the user is dictating into.
+// The floating island: an always-on-top slimline pill that shows dictation
+// state next to whatever app the user is dictating into.
 //
 // Runs in its own transparent WebviewWindow (`hud.html`), not in the React
-// settings app — so this is plain imperative DOM, deliberately dependency-free.
+// settings app — plain imperative DOM, deliberately dependency-free.
 //
 // Backend contract (`src-tauri/src/hud/panel.rs`):
 //   - event `hud_state`   → "<state>" or "<state>:<label>"
@@ -31,110 +31,109 @@ function isHudState(value: string): value is HudState {
   return (ALL_STATES as readonly string[]).includes(value);
 }
 
-// ─── Waveform ────────────────────────────────────────────────────────────────
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
-// Per-bar amplitude weights, so the bars don't all move as one block. Sampled
-// once per bar index, wrapping for waveforms with more bars than entries.
-const BAR_PATTERN = [0.24, 0.42, 0.68, 0.92, 0.78, 0.54, 0.36, 0.62, 0.86, 0.58];
+// ─── Living Acoustic Ribbon (SVG sine wave) ──────────────────────────────────
 
-interface WaveformConfig {
-  barCount: number;
-  barWidth: number;    // px
-  spacing: number;     // px gap between bars
-  frameHeight: number; // px, the waveform's fixed box
-  minBarHeight: number;
-  /** How much of the bar's travel comes from the idle shimmer, in px. */
-  animLift: number;
-  /** How much comes from the live mic level, in px at full scale. */
-  voiceLiftScale: number;
-}
-
-const WAVEFORM_RECORDING: WaveformConfig = {
-  barCount: 12, barWidth: 3, spacing: 3,
-  frameHeight: 24, minBarHeight: 4, animLift: 3, voiceLiftScale: 16,
-};
-
-let currentLevel = 0;
-let animClock = 0;    // seconds
-let activeCfg: WaveformConfig | null = null;
+let targetLevel = 0;
+let smoothLevel = 0;
+let animPhase = 0;
 let currentState: HudState = 'collapsed-idle';
 
-/**
- * Whether the user has asked for reduced motion.
- *
- * The idle shimmer is driven from JS, not CSS, so the `prefers-reduced-motion`
- * block in hud.css can't reach it — dropping the bars' CSS transition there
- * actually made the shimmer *steppier* rather than calmer. Honouring the query
- * here drops the shimmer entirely, leaving the bars driven purely by the real
- * mic level (which is information, not decoration).
- */
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-function barHeight(index: number, cfg: WaveformConfig): number {
-  const level = Math.max(0, Math.min(currentLevel, 1));
-  // Sine shimmer, phase-shifted per bar so the row ripples instead of pulsing.
-  const phase = (Math.sin(animClock * 7 + index * 0.8) + 1) / 2;
-  const shimmer = reducedMotion.matches ? 0 : phase * cfg.animLift;
-  const voice = level * (BAR_PATTERN[index % BAR_PATTERN.length] ?? 0.5) * cfg.voiceLiftScale;
-  return Math.min(cfg.minBarHeight + shimmer + voice, cfg.frameHeight);
+interface ActiveWave {
+  mode: 'recording' | 'processing';
+  primary: SVGPathElement;
+  secondary?: SVGPathElement;
 }
 
-/** The live bars, captured at build time so the loop needn't re-query the DOM. */
-let activeBars: HTMLElement[] = [];
+let activeWave: ActiveWave | null = null;
+let rafHandle: number | null = null;
+let lastFrameMs: number | null = null;
 
-function makeWaveform(cfg: WaveformConfig): HTMLElement {
-  const wrap = document.createElement('div');
-  wrap.className = 'waveform';
-  wrap.style.height = `${cfg.frameHeight}px`;
-  wrap.style.gap = `${cfg.spacing}px`;
-  const bars: HTMLElement[] = [];
-  for (let i = 0; i < cfg.barCount; i++) {
-    const bar = document.createElement('div');
-    bar.className = 'waveform-bar';
-    bar.style.width = `${cfg.barWidth}px`;
-    bar.style.height = `${cfg.minBarHeight}px`;
-    wrap.appendChild(bar);
-    bars.push(bar);
+function buildSinePath(
+  width: number,
+  midY: number,
+  amplitude: number,
+  phase: number,
+  freq: number,
+): string {
+  const steps = 28;
+  const pts: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = t * width;
+    // Hann window envelope so both ends taper cleanly to zero.
+    const envelope = Math.sin(t * Math.PI);
+    const y = midY + Math.sin(t * Math.PI * freq + phase) * amplitude * envelope;
+    pts.push(`${i === 0 ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
   }
-  activeBars = bars;
-  return wrap;
+  return pts.join(' ');
+}
+
+function paintWaveFrame(dtSec: number): void {
+  const wave = activeWave;
+  if (!wave) return;
+
+  // Smooth the ~20Hz audio_level stream toward the display frame rate.
+  const blend = Math.min(1, dtSec * 18);
+  smoothLevel += (targetLevel - smoothLevel) * blend;
+
+  if (!reducedMotion.matches) {
+    animPhase += dtSec * (wave.mode === 'processing' ? 5.0 : 8.5);
+  }
+
+  if (wave.mode === 'recording') {
+    const ampPrimary = 2.0 + smoothLevel * 9.5;
+    const ampSecondary = 1.3 + smoothLevel * 6.2;
+    wave.primary.setAttribute('d', buildSinePath(112, 12, ampPrimary, animPhase, 4.4));
+    wave.secondary?.setAttribute(
+      'd',
+      buildSinePath(112, 12, ampSecondary, -animPhase * 0.72 + 1.4, 3.2),
+    );
+  } else {
+    const amp = reducedMotion.matches ? 2.2 : 3.4;
+    wave.primary.setAttribute('d', buildSinePath(36, 8, amp, animPhase, 3.0));
+  }
 }
 
 /**
- * The in-flight `requestAnimationFrame` handle, or `null` while idle.
- *
- * The loop only runs while a waveform is on screen — which is only during
- * recording. An always-on rAF would keep the compositor awake for the entire
- * session (the island's resting state is a motionless nub), costing battery to
- * animate nothing.
+ * The in-flight `requestAnimationFrame` handle runs only while a wave is
+ * visible (`recording-controls` or `processing`). Resting states keep the
+ * compositor completely idle for battery efficiency.
  */
-let rafHandle: number | null = null;
-/** Timestamp of the previous frame, for a real elapsed-time delta. */
-let lastFrameMs: number | null = null;
-
-function tickWaveform(nowMs: number): void {
-  const cfg = activeCfg;
-  if (!cfg || activeBars.length === 0) {
+function tickWave(nowMs: number): void {
+  if (!activeWave) {
     rafHandle = null;
     lastFrameMs = null;
     return;
   }
-  // Advance by measured elapsed time, not an assumed 1/60s: on a 120Hz ProMotion
-  // display a fixed per-frame step runs the shimmer at double speed.
-  if (lastFrameMs !== null) {
-    animClock += (nowMs - lastFrameMs) / 1000;
-  }
+  const dtSec = lastFrameMs !== null ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 0.016;
   lastFrameMs = nowMs;
-  for (let i = 0; i < activeBars.length; i++) {
-    activeBars[i]!.style.height = `${barHeight(i, cfg)}px`;
+  paintWaveFrame(dtSec);
+
+  // Under reduced motion in `processing`, one calm static paint is enough.
+  if (reducedMotion.matches && activeWave.mode === 'processing') {
+    rafHandle = null;
+    lastFrameMs = null;
+    return;
   }
-  rafHandle = requestAnimationFrame(tickWaveform);
+  rafHandle = requestAnimationFrame(tickWave);
 }
 
-/** Starts the waveform loop if a waveform is showing and it isn't already running. */
-function syncWaveformLoop(): void {
-  if (activeCfg && activeBars.length > 0) {
-    if (rafHandle === null) rafHandle = requestAnimationFrame(tickWaveform);
+function syncWaveLoop(): void {
+  if (activeWave) {
+    paintWaveFrame(0.016);
+    if (reducedMotion.matches && activeWave.mode === 'processing') {
+      if (rafHandle !== null) {
+        cancelAnimationFrame(rafHandle);
+        rafHandle = null;
+        lastFrameMs = null;
+      }
+      return;
+    }
+    if (rafHandle === null) rafHandle = requestAnimationFrame(tickWave);
   } else if (rafHandle !== null) {
     cancelAnimationFrame(rafHandle);
     rafHandle = null;
@@ -142,11 +141,53 @@ function syncWaveformLoop(): void {
   }
 }
 
+function makeRecordingRibbon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'hud-ribbon');
+  svg.setAttribute('viewBox', '0 0 112 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-label', 'Live voice waveform');
+
+  const secondary = document.createElementNS(SVG_NS, 'path');
+  secondary.setAttribute('stroke', 'rgba(232, 169, 40, 0.36)');
+  secondary.setAttribute('stroke-width', '1.4');
+  secondary.setAttribute('stroke-linecap', 'round');
+
+  const primary = document.createElementNS(SVG_NS, 'path');
+  primary.setAttribute('stroke', '#f0bc4c');
+  primary.setAttribute('stroke-width', '1.9');
+  primary.setAttribute('stroke-linecap', 'round');
+
+  svg.appendChild(secondary);
+  svg.appendChild(primary);
+
+  activeWave = { mode: 'recording', primary, secondary };
+  return svg;
+}
+
+function makeProcessingWave(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'hud-mini-wave');
+  svg.setAttribute('viewBox', '0 0 36 16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const primary = document.createElementNS(SVG_NS, 'path');
+  primary.setAttribute('stroke', '#e8a928');
+  primary.setAttribute('stroke-width', '1.6');
+  primary.setAttribute('stroke-linecap', 'round');
+
+  svg.appendChild(primary);
+  activeWave = { mode: 'processing', primary };
+  return svg;
+}
+
 // ─── Drag ────────────────────────────────────────────────────────────────────
 
 const appWindow = getCurrentWindow();
+let userIsDragging = false;
+const DROP_SETTLE_MS = 450;
 
-/** Persist where the user dropped the island, in logical (CSS-pixel) coordinates. */
 async function savePosition(): Promise<void> {
   const [physical, scale] = await Promise.all([
     appWindow.outerPosition(),
@@ -156,17 +197,10 @@ async function savePosition(): Promise<void> {
   await invoke('hud_save_position', { x, y });
 }
 
-/**
- * Makes `el` a drag handle for the whole island window.
- *
- * `startDragging` hands the gesture to the OS, so we never see a mouseup — the
- * drop is detected by [`watchForDrops`] instead, which debounces the window's own
- * move events.
- */
-function makeDraggable(el: HTMLElement): void {
+function attachPillDrag(el: HTMLElement): void {
   el.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
-    // Buttons inside the pill must stay clickable, not start a drag.
+    if (currentState !== 'expanded-idle' && currentState !== 'recording-controls') return;
     if (e.target instanceof Element && e.target.closest('button')) return;
     e.preventDefault();
     userIsDragging = true;
@@ -174,40 +208,6 @@ function makeDraggable(el: HTMLElement): void {
   });
 }
 
-/**
- * Whether the move events now arriving belong to a drag the user started.
- *
- * The island can also be moved by macOS — a resolution change or a display being
- * unplugged repositions windows — and those moves must not be persisted, or the
- * island would adopt a spot the user never chose and stop recentering afterwards.
- * Set on mousedown, cleared once the resulting drop has been saved.
- */
-let userIsDragging = false;
-
-/**
- * How long the window must hold still before a move is treated as a drop.
- *
- * Only needs to outlast the gap between move events within one gesture, so a
- * user who pauses mid-drag isn't recorded as having dropped it there.
- */
-const DROP_SETTLE_MS = 450;
-
-/**
- * Persists the island's position once it stops moving.
- *
- * Deliberately driven by the window's `Moved` events rather than by the drag
- * gesture: `startDragging` hands the gesture to the OS, so there is no mouseup to
- * hook, and anything that infers the drop from the *gesture* gets it wrong in two
- * ways. Timing out on stillness saves a mid-drag pause and then never corrects it
- * (no second mousedown follows). Saving unconditionally on mousedown persists a
- * position for a plain click that never moved anything — which for a
- * never-dragged island means writing its auto-computed spot into config.json,
- * pinning it there so it stops recentering when the resolution, Dock, or display
- * arrangement changes.
- *
- * Watching moves avoids both: a click that doesn't move the window emits nothing,
- * and a pause emits nothing either, so the debounce resolves on the real drop.
- */
 async function watchForDrops(): Promise<UnlistenFn> {
   let settle: ReturnType<typeof setTimeout> | undefined;
   return appWindow.onMoved(() => {
@@ -220,29 +220,25 @@ async function watchForDrops(): Promise<UnlistenFn> {
   });
 }
 
-// ─── State renderers ─────────────────────────────────────────────────────────
+// ─── Persistent Pill & State Renderers ───────────────────────────────────────
 
-/** The caption shown in `expanded-idle`; the backend can override it per-event. */
 let idleLabel = 'Hold your hotkey to dictate';
-/** The failure text shown in `error`, from the FSM's `RecordingState::Error`. */
 let errorLabel = 'Something went wrong';
+let pillEl: HTMLElement | null = null;
 
-function pill(state: HudState): HTMLElement {
-  const el = document.createElement('div');
-  el.className = `hud-pill ${state}`;
-  return el;
+function ensurePill(root: HTMLElement): HTMLElement {
+  if (!pillEl) {
+    pillEl = document.createElement('div');
+    pillEl.className = 'hud-pill collapsed-idle';
+    attachPillDrag(pillEl);
+    root.appendChild(pillEl);
+  }
+  return pillEl;
 }
 
-function renderCollapsedIdle(root: HTMLElement): void {
-  activeCfg = null;
-  // A bare handle: small, dim, and click-through (the window ignores the cursor
-  // in this state), purely a "Whisp is alive and lives here" marker.
-  root.appendChild(pill('collapsed-idle'));
-}
-
-function renderExpandedIdle(root: HTMLElement): void {
-  activeCfg = null;
-  const el = pill('expanded-idle');
+function buildExpandedIdleSlot(): HTMLElement {
+  const slot = document.createElement('div');
+  slot.className = 'hud-slot hud-idle';
 
   const title = document.createElement('div');
   title.className = 'hud-title';
@@ -252,92 +248,119 @@ function renderExpandedIdle(root: HTMLElement): void {
   subtitle.className = 'hud-subtitle';
   subtitle.textContent = idleLabel;
 
-  el.appendChild(title);
-  el.appendChild(subtitle);
-  makeDraggable(el);
-  root.appendChild(el);
+  slot.appendChild(title);
+  slot.appendChild(subtitle);
+  return slot;
 }
 
-function renderRecordingControls(root: HTMLElement): void {
-  activeCfg = WAVEFORM_RECORDING;
-  const el = pill('recording-controls');
+function buildRecordingSlot(): HTMLElement {
+  const slot = document.createElement('div');
+  slot.className = 'hud-slot hud-rec';
 
   const cancel = document.createElement('button');
-  cancel.className = 'hud-btn';
+  cancel.type = 'button';
+  cancel.className = 'hud-ghost-btn';
   cancel.title = 'Discard';
   cancel.setAttribute('aria-label', 'Discard recording');
-  cancel.textContent = '✕';
+  const xSvg = document.createElementNS(SVG_NS, 'svg');
+  xSvg.setAttribute('width', '9');
+  xSvg.setAttribute('height', '9');
+  xSvg.setAttribute('viewBox', '0 0 12 12');
+  xSvg.setAttribute('fill', 'none');
+  const xPath = document.createElementNS(SVG_NS, 'path');
+  xPath.setAttribute('d', 'M2.5 2.5l7 7M9.5 2.5l-7 7');
+  xPath.setAttribute('stroke', 'currentColor');
+  xPath.setAttribute('stroke-width', '1.5');
+  xPath.setAttribute('stroke-linecap', 'round');
+  xSvg.appendChild(xPath);
+  cancel.appendChild(xSvg);
   cancel.addEventListener('click', () => {
     invoke('hud_cancel_recording').catch(console.error);
   });
 
   const stop = document.createElement('button');
-  stop.className = 'hud-btn stop';
+  stop.type = 'button';
+  stop.className = 'hud-stop-btn';
   stop.title = 'Stop and transcribe';
   stop.setAttribute('aria-label', 'Stop and transcribe');
-  const square = document.createElement('div');
-  square.className = 'stop-square';
-  stop.appendChild(square);
+  const dot = document.createElement('span');
+  dot.className = 'hud-stop-dot';
+  stop.appendChild(dot);
   stop.addEventListener('click', () => {
     invoke('hud_stop_recording').catch(console.error);
   });
 
-  el.appendChild(cancel);
-  el.appendChild(makeWaveform(WAVEFORM_RECORDING));
-  el.appendChild(stop);
-  makeDraggable(el);
-  root.appendChild(el);
+  slot.appendChild(cancel);
+  slot.appendChild(makeRecordingRibbon());
+  slot.appendChild(stop);
+  return slot;
 }
 
-function renderProcessing(root: HTMLElement): void {
-  activeCfg = null;
-  const el = pill('processing');
-  const spinner = document.createElement('div');
-  spinner.className = 'hud-spinner';
+function buildProcessingSlot(): HTMLElement {
+  const slot = document.createElement('div');
+  slot.className = 'hud-slot hud-proc';
+
   const status = document.createElement('span');
   status.className = 'hud-status';
   status.textContent = 'Transcribing…';
-  el.appendChild(spinner);
-  el.appendChild(status);
-  root.appendChild(el);
+
+  slot.appendChild(makeProcessingWave());
+  slot.appendChild(status);
+  return slot;
 }
 
-function renderError(root: HTMLElement): void {
-  activeCfg = null;
-  const el = pill('error');
-  // The pill is click-through and auto-dismisses after a few seconds, so a
-  // screen-reader user gets no other chance to hear the failure.
-  el.setAttribute('role', 'alert');
-  const icon = document.createElement('span');
-  icon.className = 'hud-error-icon';
-  icon.textContent = '!';
+function buildErrorSlot(): HTMLElement {
+  const slot = document.createElement('div');
+  slot.className = 'hud-slot hud-err';
+
+  const dot = document.createElement('span');
+  dot.className = 'hud-err-dot';
+  dot.setAttribute('aria-hidden', 'true');
+
   const status = document.createElement('span');
-  status.className = 'hud-status';
+  status.className = 'hud-status hud-err-text';
   status.textContent = errorLabel;
-  el.appendChild(icon);
-  el.appendChild(status);
-  root.appendChild(el);
-}
 
-// ─── Main render ─────────────────────────────────────────────────────────────
+  slot.appendChild(dot);
+  slot.appendChild(status);
+  return slot;
+}
 
 function renderState(state: HudState): void {
   const root = document.getElementById('hud-root');
   if (!root) return;
-  while (root.firstChild) root.removeChild(root.firstChild);
-  // The old bars just left the DOM; a renderer that draws a waveform repopulates
-  // this, and the loop stops for any state that doesn't.
-  activeBars = [];
+
+  const pill = ensurePill(root);
+  pill.className = `hud-pill ${state}`;
+
+  if (state === 'error') {
+    pill.setAttribute('role', 'alert');
+  } else {
+    pill.removeAttribute('role');
+  }
+
+  activeWave = null;
+  while (pill.firstChild) pill.removeChild(pill.firstChild);
 
   switch (state) {
-    case 'collapsed-idle':     renderCollapsedIdle(root); break;
-    case 'expanded-idle':      renderExpandedIdle(root); break;
-    case 'recording-controls': renderRecordingControls(root); break;
-    case 'processing':         renderProcessing(root); break;
-    case 'error':              renderError(root); break;
-    case 'hidden':             activeCfg = null; break;
+    case 'collapsed-idle':
+    case 'hidden':
+      break;
+    case 'expanded-idle':
+      pill.appendChild(buildExpandedIdleSlot());
+      break;
+    case 'recording-controls':
+      pill.appendChild(buildRecordingSlot());
+      break;
+    case 'processing':
+      pill.appendChild(buildProcessingSlot());
+      break;
+    case 'error':
+      pill.appendChild(buildErrorSlot());
+      break;
   }
-  syncWaveformLoop();
+
+  syncWaveLoop();
 }
 
 function setState(state: HudState, label?: string): void {
@@ -345,13 +368,12 @@ function setState(state: HudState, label?: string): void {
     if (state === 'error') errorLabel = label;
     else if (state === 'expanded-idle') idleLabel = label;
   }
-  // Re-render on an unchanged state only when its caption actually changed —
-  // otherwise a repeated event would restart the CSS enter animation.
   if (state === currentState && label === undefined) return;
   currentState = state;
-  // The mic level is per-recording; a stale peak would make the next session's
-  // waveform open mid-swing.
-  if (state !== 'recording-controls') currentLevel = 0;
+  if (state !== 'recording-controls') {
+    targetLevel = 0;
+    smoothLevel = 0;
+  }
   renderState(state);
 }
 
@@ -370,31 +392,14 @@ export function parseHudStatePayload(raw: string): { state: HudState; label?: st
 // ─── Boot ────────────────────────────────────────────────────────────────────
 
 const unlisteners: UnlistenFn[] = [];
-
-/**
- * Whether a `hud_state` event has been applied yet.
- *
- * Guards the boot-time adopt below against a lost update: `hud_current_state`
- * returns whatever the backend had recorded when the command *ran*, but a live
- * event can arrive while that call is still in flight. Applying the older
- * snapshot afterwards would clobber the newer state — reintroducing, in a
- * narrower window, the very "island disagrees with the backend" bug the adopt
- * exists to fix. A live event always wins.
- */
 let liveStateApplied = false;
 
 async function init(): Promise<void> {
   renderState('collapsed-idle');
   document.body.style.opacity = '1';
 
-  // One listener for the window's whole lifetime — the pill is rebuilt on every
-  // state change, so per-pill move listeners would accumulate.
   unlisteners.push(await watchForDrops());
 
-  // Expand/collapse on hover is driven entirely by the cursor poll in
-  // `hud/panel.rs`, not by DOM mouse events: the window is click-through while
-  // collapsed (see `HudState::needs_mouse_events`), so it receives no mouseenter
-  // at all in the one state where expanding matters.
   unlisteners.push(await listen<string>('hud_state', (event) => {
     const parsed = parseHudStatePayload(event.payload);
     if (!parsed) {
@@ -406,16 +411,9 @@ async function init(): Promise<void> {
   }));
 
   unlisteners.push(await listen<number>('audio_level', (event) => {
-    currentLevel = Math.min(Math.max(event.payload, 0), 1);
+    targetLevel = Math.min(Math.max(event.payload, 0), 1);
   }));
 
-  // Adopt whatever state the backend is already in. The island is painted from
-  // Rust while this webview is still loading, and Tauri events aren't buffered —
-  // so the paint that happened before the listener above existed was dropped, and
-  // the backend won't re-send it because it only emits on change. Without this the
-  // island can sit visibly collapsed while the backend considers it expanded (and
-  // therefore clickable), which is exactly the state a hover during startup
-  // produces.
   const pending = await invoke<string | null>('hud_current_state');
   if (pending !== null && !liveStateApplied) {
     const parsed = parseHudStatePayload(pending);

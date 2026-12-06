@@ -1,26 +1,25 @@
 @import "./tokens.css";
 
-/* The floating island. Rendered imperatively by src/hud.ts inside a transparent,
-   always-on-top WebviewWindow — the class names here are the contract with that
-   file, and `.hud-pill.<state>` matches `HudState::as_str` in panel.rs. */
+/* ============================================================================
+ * Whisp Floating Island — Whisper Slimline Ribbon
+ * Persistent translucent capsule inside a transparent 340×88 WebviewWindow.
+ * `.hud-pill.<state>` stays in lockstep with `HudState::as_str` in panel.rs.
+ * ============================================================================ */
 
 :root {
-  /* Warm obsidian glass matching Whisp's Warm Studio palette */
-  --pill-bg: rgba(22, 20, 18, 0.86);
-  --pill-bg-collapsed: rgba(242, 238, 232, 0.26);
-  --pill-border: rgba(255, 248, 236, 0.14);
-  --pill-refraction: inset 0 1px 0 rgba(255, 248, 236, 0.14);
-  --hud-text-primary: rgba(247, 244, 239, 0.96);
-  --hud-text-muted: rgba(242, 238, 232, 0.6);
+  --pill-bg: rgba(20, 19, 17, 0.78);
+  --pill-bg-collapsed: rgba(242, 238, 232, 0.24);
+  --pill-border: rgba(255, 255, 255, 0.11);
+  --pill-refraction: inset 0 0.5px 0 rgba(255, 255, 255, 0.16);
+  --hud-text-primary: rgba(247, 244, 239, 0.94);
+  --hud-text-muted: rgba(242, 238, 232, 0.54);
   --hud-amber: var(--studio-amber);
-  --hud-danger: var(--studio-danger);
-  --pill-shadow: 0 10px 28px rgba(12, 10, 8, 0.48), 0 2px 6px rgba(12, 10, 8, 0.28);
+  --hud-danger: #ef6757;
+  --pill-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
 }
 
-/* The window is a fixed 340x88 rect while the pill is much smaller, so the pill
-   is anchored to the bottom-center of that rect and grows upward. This keeps the
-   island visually rooted as it changes size, and leaves headroom above for the
-   drop shadow. */
+/* Anchored to bottom-center of the 340×88 window so the pill grows upward
+   and leaves headroom above for its drop shadow. */
 .hud-pill {
   position: fixed;
   bottom: 8px;
@@ -30,84 +29,70 @@
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  border: 1px solid transparent;
+  border: 1px solid var(--pill-border);
   border-radius: var(--radius-pill);
+  background: var(--pill-bg);
+  backdrop-filter: blur(16px) saturate(150%);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  box-shadow: var(--pill-shadow), var(--pill-refraction);
   overflow: hidden;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
   transition:
-    width 0.26s var(--ease-spring),
-    height 0.26s var(--ease-spring),
-    background-color 0.18s ease,
-    border-color 0.18s ease,
-    opacity 0.18s ease;
+    width 200ms var(--ease-out),
+    height 200ms var(--ease-out),
+    border-radius 200ms var(--ease-out),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    opacity 160ms ease;
 }
 
-/* — collapsed-idle: a dim, click-through nub. Geometry mirrored by COLLAPSED_PILL
-     in hud/panel.rs, so keep 44x5 exact. — */
+/* — collapsed-idle: geometry mirrored by COLLAPSED_PILL (44×5) in panel.rs — */
 .hud-pill.collapsed-idle {
   width: 44px;
   height: 5px;
-  border-radius: 3px;
   background: var(--pill-bg-collapsed);
-  box-shadow: 0 0 0 0.5px rgba(12, 10, 8, 0.32), 0 1px 3px rgba(12, 10, 8, 0.35);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.26);
 }
 
-/* — expanded-idle: geometry mirrored by EXPANDED_PILL (260x62) in panel.rs — */
+/* — expanded-idle: geometry mirrored by EXPANDED_PILL (260×62) in panel.rs — */
 .hud-pill.expanded-idle {
   width: 260px;
   height: 62px;
-  flex-direction: column;
-  gap: 3px;
+  border-radius: 18px;
   padding: 0 20px;
-  background: var(--pill-bg);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-color: var(--pill-border);
-  border-radius: 20px;
-  box-shadow: var(--pill-shadow), var(--pill-refraction);
   cursor: grab;
-  transition:
-    width 0.19s cubic-bezier(0.22, 1.2, 0.36, 1),
-    height 0.19s cubic-bezier(0.22, 1.2, 0.36, 1),
-    background-color 0.14s ease,
-    border-color 0.14s ease,
-    opacity 0.14s ease;
 }
 
-.hud-pill.expanded-idle:active {
+.hud-pill.expanded-idle:active,
+.hud-pill.recording-controls:active {
   cursor: grabbing;
 }
 
-/* — recording-controls — */
+/* — recording-controls: featherweight 36px slimline ribbon — */
 .hud-pill.recording-controls {
-  width: 184px;
-  height: 48px;
-  gap: 10px;
-  padding: 0 12px;
-  background: var(--pill-bg);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-color: var(--pill-border);
-  box-shadow: var(--pill-shadow), var(--pill-refraction);
+  width: 194px;
+  height: 36px;
+  padding: 0 7px;
+  cursor: grab;
 }
 
-/* — processing / error — */
-.hud-pill.processing,
-.hud-pill.error {
-  height: 44px;
-  gap: 10px;
-  padding: 0 18px;
-  background: var(--pill-bg);
-  backdrop-filter: blur(20px) saturate(160%);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  border-color: var(--pill-border);
-  box-shadow: var(--pill-shadow), var(--pill-refraction);
+/* — processing — */
+.hud-pill.processing {
+  width: 168px;
+  height: 34px;
+  padding: 0 14px;
 }
 
-.hud-pill.processing { width: 188px; }
-
+/* — error — */
 .hud-pill.error {
-  width: 316px;
-  border-color: var(--hud-danger);
+  width: 306px;
+  height: 38px;
+  padding: 0 14px;
+  border-color: rgba(238, 108, 94, 0.42);
 }
 
 .hud-pill.hidden {
@@ -115,20 +100,35 @@
   pointer-events: none;
 }
 
-/* ─── Text ─────────────────────────────────────────────────────────────────── */
+/* ─── Inner Content Slots ──────────────────────────────────────────────────── */
+
+.hud-slot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 150ms var(--ease-out);
+  @starting-style {
+    opacity: 0;
+  }
+}
+
+.hud-idle {
+  flex-direction: column;
+  gap: 2px;
+}
 
 .hud-title,
 .hud-subtitle,
 .hud-status {
-  font-family: var(--font-sans);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
   white-space: nowrap;
-  user-select: none;
 }
 
 .hud-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--hud-text-primary);
 }
 
@@ -137,120 +137,138 @@
   color: var(--hud-text-muted);
 }
 
+/* ─── Slim Recording Ribbon & Ghost Controls ───────────────────────────────── */
+
+.hud-rec {
+  gap: 8px;
+}
+
+.hud-ribbon {
+  flex: 1;
+  height: 24px;
+  overflow: visible;
+}
+
+.hud-ghost-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: rgba(242, 238, 232, 0.54);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    color 130ms ease,
+    background-color 130ms ease,
+    transform 130ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud-ghost-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+  }
+}
+
+.hud-ghost-btn:active {
+  transform: scale(0.9);
+}
+
+.hud-stop-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(238, 108, 94, 0.55);
+  background: rgba(238, 108, 94, 0.16);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 130ms ease,
+    transform 130ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hud-stop-btn:hover {
+    background: rgba(238, 108, 94, 0.3);
+  }
+}
+
+.hud-stop-btn:active {
+  transform: scale(0.9);
+}
+
+.hud-stop-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 1.5px;
+  background: var(--hud-danger);
+}
+
+/* ─── Processing & Error ───────────────────────────────────────────────────── */
+
+.hud-proc {
+  gap: 8px;
+}
+
+.hud-mini-wave {
+  width: 30px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
 .hud-status {
-  font-size: 12.5px;
-  color: var(--hud-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(247, 244, 239, 0.88);
   overflow: hidden;
   text-overflow: ellipsis;
   min-width: 0;
-  flex: 1;
-  text-align: center;
 }
 
-/* ─── Waveform ─────────────────────────────────────────────────────────────── */
-
-.waveform {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  min-width: 0;
+.hud-err {
+  gap: 8px;
+  justify-content: flex-start;
 }
 
-.waveform-bar {
-  border-radius: var(--radius-pill);
-  background: var(--hud-amber);
-  transition: height 0.06s linear;
-  flex-shrink: 0;
-}
-
-/* ─── Buttons ──────────────────────────────────────────────────────────────── */
-
-.hud-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 1px solid rgba(255, 248, 236, 0.24);
-  border-radius: 50%;
-  background: none;
-  color: var(--hud-text-primary);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    transform 0.1s ease;
-}
-
-.hud-btn:hover {
-  background: rgba(255, 248, 236, 0.14);
-  border-color: rgba(255, 248, 236, 0.46);
-}
-
-.hud-btn:active {
-  transform: scale(0.92);
-}
-
-.hud-btn.stop {
-  width: 30px;
-  height: 30px;
-  background: var(--hud-danger);
-  border-color: var(--hud-danger);
-}
-
-.hud-btn.stop:hover {
-  background: #eb6d5d;
-  border-color: #eb6d5d;
-}
-
-.stop-square {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: #ffffff;
-}
-
-/* ─── Processing / error indicators ────────────────────────────────────────── */
-
-.hud-spinner {
-  flex-shrink: 0;
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 248, 236, 0.18);
-  border-top-color: var(--hud-amber);
-  border-radius: 50%;
-  animation: hud-spin 0.7s linear infinite;
-}
-
-.hud-error-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 16px;
-  height: 16px;
+.hud-err-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--hud-danger);
-  color: #ffffff;
-  font: 600 11px/1 var(--font-sans);
+  flex-shrink: 0;
 }
 
-@keyframes hud-spin {
-  to { transform: rotate(360deg); }
+.hud-err-text {
+  color: rgba(247, 244, 239, 0.92);
 }
+
+/* ─── Accessibility ────────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
   .hud-pill,
-  .waveform-bar {
-    transition: none;
+  .hud-slot {
+    transition: opacity 140ms ease;
   }
 
-  .hud-spinner {
-    animation-duration: 2s;
+  .hud-ghost-btn:active,
+  .hud-stop-btn:active {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .hud-pill {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: #1a1917;
   }
 }

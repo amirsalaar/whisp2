@@ -24,6 +24,7 @@ interface AppConfig {
   local_whisper_model_path: string | null;
   [key: string]: unknown;
 }
+
 type Hotkey =
   | "right_command"
   | "left_option"
@@ -42,67 +43,162 @@ const STEPS = [
   "done",
 ] as const;
 
-const ENGINE_LABELS: Record<Provider, string> = {
-  open_a_i: "OpenAI Whisper",
-  groq: "Groq",
-  gemini: "Google Gemini",
-  local_whisper: "Local (on-device)",
-};
-
-const HOTKEY_OPTS: { value: Hotkey; label: string; glyph: string }[] = [
-  { value: "right_command", label: "Right ⌘ Command", glyph: "⌘" },
-  { value: "right_option", label: "Right ⌥ Option", glyph: "⌥" },
-  { value: "left_option", label: "Left ⌥ Option", glyph: "⌥" },
-  { value: "left_command", label: "Left ⌘ Command", glyph: "⌘" },
-  { value: "right_control", label: "Right ⌃ Control", glyph: "⌃" },
-  { value: "fn", label: "Fn / Globe 🌐", glyph: "🌐" },
+const ENGINES: Array<{
+  value: Provider;
+  label: string;
+  desc: string;
+  badge: string;
+  kind: "local" | "cloud";
+  speed: number;
+  privacy: number;
+}> = [
+  {
+    value: "local_whisper",
+    label: "Local Whisper",
+    desc: "On-device Metal GPU — private, offline, no API key",
+    badge: "Offline",
+    kind: "local",
+    speed: 4,
+    privacy: 5,
+  },
+  {
+    value: "groq",
+    label: "Groq Whisper",
+    desc: "Ultra-low latency cloud Whisper inference",
+    badge: "Fastest",
+    kind: "cloud",
+    speed: 5,
+    privacy: 3,
+  },
+  {
+    value: "open_a_i",
+    label: "OpenAI Whisper",
+    desc: "High-accuracy cloud transcription via gpt-4o-transcribe",
+    badge: "Popular",
+    kind: "cloud",
+    speed: 4,
+    privacy: 3,
+  },
+  {
+    value: "gemini",
+    label: "Google Gemini",
+    desc: "Dedicated speech-to-text model with generous free tier",
+    badge: "Free tier",
+    kind: "cloud",
+    speed: 4,
+    privacy: 3,
+  },
 ];
 
-function MicSvg({ size, pulse }: { size: number; pulse?: boolean }) {
+const ENGINE_LABELS: Record<Provider, string> = {
+  open_a_i: "OpenAI Whisper",
+  groq: "Groq Whisper",
+  gemini: "Google Gemini",
+  local_whisper: "Local Whisper",
+};
+
+const HOTKEY_OPTS: Array<{
+  value: Hotkey;
+  label: string;
+  short: string;
+  symbol: string;
+  side: string;
+}> = [
+  { value: "right_command", label: "Right ⌘ Command", short: "Right ⌘", symbol: "⌘", side: "Right" },
+  { value: "right_option", label: "Right ⌥ Option", short: "Right ⌥", symbol: "⌥", side: "Right" },
+  { value: "left_option", label: "Left ⌥ Option", short: "Left ⌥", symbol: "⌥", side: "Left" },
+  { value: "left_command", label: "Left ⌘ Command", short: "Left ⌘", symbol: "⌘", side: "Left" },
+  { value: "right_control", label: "Right ⌃ Control", short: "Right ⌃", symbol: "⌃", side: "Right" },
+  { value: "fn", label: "Fn / Globe", short: "Fn", symbol: "fn", side: "Globe" },
+];
+
+function CheckIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path
+        d="M3.5 8.5l3 3 6-6.5"
+        stroke="currentColor"
+        strokeWidth="1.85"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function GlobeIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="5.75" stroke="currentColor" strokeWidth="1.25" />
+      <ellipse cx="8" cy="8" rx="2.6" ry="5.75" stroke="currentColor" strokeWidth="1.2" />
+      <path d="M2.5 8h11M3.4 5h9.2M3.4 11h9.2" stroke="currentColor" strokeWidth="1.15" />
+    </svg>
+  );
+}
+
+/** Dual-layer Hann-windowed Whisper sine wave (ProMotion delta-time safe) */
+function LivingWave({
+  width = 220,
+  height = 48,
+  active = false,
+}: {
+  width?: number;
+  height?: number;
+  active?: boolean;
+}) {
+  const [phase, setPhase] = useState(0);
+
+  useEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      setPhase((p) => p + ((now - last) / 1000) * (active ? 7.8 : 3.4));
+      last = now;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+
+  const buildPath = (amp: number, ph: number, freq: number) => {
+    const steps = 32;
+    const midY = height / 2;
+    const pts: string[] = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const x = t * width;
+      const env = Math.sin(t * Math.PI);
+      const y = midY + Math.sin(t * Math.PI * freq + ph) * amp * env;
+      pts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+    }
+    return pts.join(" ");
+  };
+
+  const dynamicAmp = active
+    ? height * 0.34 * (0.65 + 0.35 * Math.sin(phase * 1.3))
+    : height * 0.22;
+
   return (
     <svg
-      width={size}
-      height={size}
-      viewBox="0 0 44 44"
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
       fill="none"
-      className={pulse ? "ob-mic-pulse" : undefined}
+      aria-hidden="true"
     >
-      <rect
-        x="15"
-        y="5"
-        width="14"
-        height="20"
-        rx="7"
-        fill="#e8a928"
-        opacity="0.9"
+      <path
+        d={buildPath(dynamicAmp * 0.65, -phase * 0.7 + 1.2, 3.0)}
+        stroke="rgba(232, 169, 40, 0.34)"
+        strokeWidth="1.5"
+        strokeLinecap="round"
       />
       <path
-        d="M9 22c0 7.18 5.82 13 13 13s13-5.82 13-13"
-        stroke="#e8a928"
-        strokeWidth="2.5"
+        d={buildPath(dynamicAmp, phase, 4.0)}
+        stroke="#f0bc4c"
+        strokeWidth="2"
         strokeLinecap="round"
-        fill="none"
-        opacity="0.7"
-      />
-      <line
-        x1="22"
-        y1="35"
-        x2="22"
-        y2="41"
-        stroke="#e8a928"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        opacity="0.6"
-      />
-      <line
-        x1="16"
-        y1="41"
-        x2="28"
-        y2="41"
-        stroke="#e8a928"
-        strokeWidth="2.5"
-        strokeLinecap="round"
-        opacity="0.6"
       />
     </svg>
   );
@@ -117,7 +213,7 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   const [micRequesting, setMicRequesting] = useState(false);
 
   // engine step
-  const [provider, setProvider] = useState<Provider>("open_a_i");
+  const [provider, setProvider] = useState<Provider>("local_whisper");
 
   // engine setup step
   const [apiKey, setApiKey] = useState("");
@@ -137,8 +233,11 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   // permissions step
   const [accessibility, setAccessibility] = useState<boolean | null>(null);
 
+  // done step live ribbon practice
+  const [practicing, setPracticing] = useState(false);
+
   const step = STEPS[stepIdx];
-  const progressPct = Math.round((stepIdx / (STEPS.length - 1)) * 100);
+  const progressRatio = Math.max(0.04, stepIdx / (STEPS.length - 1));
 
   const micTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -190,6 +289,7 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   function next() {
     goTo(Math.min(stepIdx + 1, STEPS.length - 1));
   }
+
   function prev() {
     goTo(Math.max(stepIdx - 1, 0));
   }
@@ -229,7 +329,9 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
       const path = await invoke<string>("download_whisper_model", {
         modelName: name,
       });
-      setDownloadedModels((prev) => [...prev, name]);
+      setDownloadedModels((prevList) =>
+        prevList.includes(name) ? prevList : [...prevList, name],
+      );
       setSelectedModel(name);
       await invoke("set_config", {
         config: await invoke<AppConfig>("get_config").then((cfg) => ({
@@ -281,529 +383,452 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
 
   const isFirst = stepIdx === 0;
   const isLast = step === "done";
+  const activeHotkey =
+    HOTKEY_OPTS.find((h) => h.value === hotkey) ?? HOTKEY_OPTS[0];
 
-  return (
-    <div className="ob-shell">
-      <div className="ob-progress">
-        <div
-          className="ob-progress-fill"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
-
-      <div className="ob-body">
-        <div className="ob-step" key={animKey}>
-          {step === "welcome" && <WelcomeStep />}
-          {step === "microphone" && (
-            <MicrophoneStep
-              granted={micGranted}
-              requesting={micRequesting}
-              onRequest={requestMic}
-              onOpenSettings={() => invoke("open_microphone_settings")}
-            />
-          )}
-          {step === "engine" && (
-            <EngineStep provider={provider} onSelect={setProvider} />
-          )}
-          {step === "engine_setup" && (
-            <EngineSetupStep
-              provider={provider}
-              apiKey={apiKey}
-              keySaved={keySaved}
-              savingKey={savingKey}
-              models={models}
-              downloadedModels={downloadedModels}
-              selectedModel={selectedModel}
-              downloadingModel={downloadingModel}
-              downloadProgress={downloadProgress}
-              onApiKeyChange={(v) => {
-                setApiKey(v);
-                setKeySaved(false);
-              }}
-              onSaveKey={saveApiKey}
-              onSelectModel={setSelectedModel}
-              onDownloadModel={downloadModel}
-              onAbort={() => invoke("abort_model_download")}
-            />
-          )}
-          {step === "hotkey" && (
-            <HotkeyStep
-              hotkey={hotkey}
-              inputMonitoring={inputMonitoring}
-              onSelect={setHotkey}
-              onOpenInputMonitoring={() =>
-                invoke("open_input_monitoring_settings")
-              }
-              onRefresh={async () =>
-                setInputMonitoring(
-                  await invoke<boolean>("check_input_monitoring"),
-                )
-              }
-            />
-          )}
-          {step === "permissions" && (
-            <PermissionsStep
-              accessibility={accessibility}
-              onOpenAccessibility={() => invoke("open_accessibility_settings")}
-              onRefresh={async () =>
-                setAccessibility(await invoke<boolean>("check_accessibility"))
-              }
-            />
-          )}
-          {step === "done" && <DoneStep provider={provider} hotkey={hotkey} />}
-        </div>
-      </div>
-
-      <div className="ob-footer">
-        <div className="ob-footer-left">
-          {!isFirst && !isLast && (
-            <button className="ob-btn-ghost" onClick={prev}>
-              ← Back
-            </button>
-          )}
-        </div>
-        <div className="ob-footer-right">
-          {isLast ? (
-            <button className="ob-btn-primary" onClick={finish}>
-              Open Whisp →
-            </button>
-          ) : step === "welcome" ? (
-            <button className="ob-btn-primary" onClick={next}>
-              Get Started →
-            </button>
-          ) : (
-            <>
-              {step !== "microphone" && step !== "engine_setup" && (
-                <button
-                  className="ob-btn-ghost"
-                  style={{ marginRight: 12 }}
-                  onClick={next}
-                >
-                  Skip
-                </button>
-              )}
-              <button
-                className="ob-btn-primary"
-                onClick={next}
-                disabled={!canContinue}
-              >
-                Continue →
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── Step components ────────────────────────────────────────────
-
-function WelcomeStep() {
-  return (
-    <>
-      <div className="ob-icon">
-        <MicSvg size={72} pulse />
-      </div>
-      <h1 className="ob-title">Welcome to Whisp</h1>
-      <p className="ob-subtitle">
-        Voice-to-text, right from your menu bar.
-        <br />
-        Let's get you set up in under a minute.
-      </p>
-    </>
-  );
-}
-
-function MicrophoneStep({
-  granted,
-  requesting,
-  onRequest,
-  onOpenSettings,
-}: {
-  granted: boolean | null;
-  requesting: boolean;
-  onRequest: () => void;
-  onOpenSettings: () => void;
-}) {
-  return (
-    <>
-      <div className="ob-icon">
-        <MicSvg size={52} />
-      </div>
-      <h1 className="ob-title">Allow Microphone</h1>
-      <p className="ob-subtitle">
-        Whisp needs access to your microphone to capture audio for
-        transcription. Your audio is processed and never stored permanently.
-      </p>
-      {granted ? (
-        <div className="ob-key-saved" style={{ marginBottom: 28 }}>
-          <span>✓</span> Microphone access granted
-        </div>
-      ) : (
-        <div className="ob-perm-actions" style={{ marginBottom: 28 }}>
-          <button
-            className="ob-btn-secondary"
-            onClick={onRequest}
-            disabled={requesting}
-          >
-            {requesting ? "Requesting…" : "Allow Access"}
-          </button>
-          <button className="ob-btn-ghost" onClick={onOpenSettings}>
-            Open Settings ↗
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-function EngineStep({
-  provider,
-  onSelect,
-}: {
-  provider: Provider;
-  onSelect: (p: Provider) => void;
-}) {
-  const opts: {
-    value: Provider;
-    label: string;
-    desc: string;
-    tag: string;
-    tagClass: string;
-  }[] = [
-    {
-      value: "open_a_i",
-      label: "OpenAI Whisper",
-      desc: "Cloud · Fast and accurate",
-      tag: "Popular",
-      tagClass: "ob-tag-fast",
-    },
-    {
-      value: "groq",
-      label: "Groq",
-      desc: "Cloud · Blazing fast inference",
-      tag: "Fast",
-      tagClass: "ob-tag-fast",
-    },
-    {
-      value: "gemini",
-      label: "Google Gemini",
-      desc: "Cloud · Dedicated speech-to-text",
-      tag: "Free tier",
-      tagClass: "ob-tag-free",
-    },
-    {
-      value: "local_whisper",
-      label: "Local Whisper",
-      desc: "On-device · Private, no API key",
-      tag: "Offline",
-      tagClass: "ob-tag-local",
-    },
-  ];
-  return (
-    <>
-      <h1 className="ob-title">Choose Your Engine</h1>
-      <p className="ob-subtitle">
-        Select how Whisp transcribes your voice. You can change this later in
-        Settings.
-      </p>
-      <div className="ob-cards">
-        {opts.map((o) => (
-          <button
-            key={o.value}
-            className={`ob-card${provider === o.value ? " selected" : ""}`}
-            onClick={() => onSelect(o.value)}
-          >
-            <div className="ob-card-dot" />
-            <div className="ob-card-body">
-              <div className="ob-card-title">{o.label}</div>
-              <div className="ob-card-desc">{o.desc}</div>
-            </div>
-            <span className={`ob-card-tag ${o.tagClass}`}>{o.tag}</span>
-          </button>
-        ))}
-      </div>
-    </>
-  );
-}
-
-function EngineSetupStep({
-  provider,
-  apiKey,
-  keySaved,
-  savingKey,
-  models,
-  downloadedModels,
-  selectedModel,
-  downloadingModel,
-  downloadProgress,
-  onApiKeyChange,
-  onSaveKey,
-  onSelectModel,
-  onDownloadModel,
-  onAbort,
-}: {
-  provider: Provider;
-  apiKey: string;
-  keySaved: boolean;
-  savingKey: boolean;
-  models: ModelInfo[];
-  downloadedModels: string[];
-  selectedModel: string;
-  downloadingModel: string | null;
-  downloadProgress: DownloadProgress | null;
-  onApiKeyChange: (v: string) => void;
-  onSaveKey: () => void;
-  onSelectModel: (m: string) => void;
-  onDownloadModel: (m: string) => void;
-  onAbort: () => void;
-}) {
-  const isLocal = provider === "local_whisper";
-  const placeholder =
-    provider === "open_a_i" ? "sk-…" : provider === "groq" ? "gsk_…" : "AIza…";
-
-  const pct =
+  const dlPct =
     downloadProgress && downloadProgress.total > 0
       ? Math.round((downloadProgress.downloaded / downloadProgress.total) * 100)
       : 0;
 
-  const notDownloaded = models.filter(
-    (m) => !downloadedModels.includes(m.name),
-  );
-
   return (
-    <>
-      <h1 className="ob-title">Set Up {ENGINE_LABELS[provider]}</h1>
-      {!isLocal && (
-        <>
-          <p className="ob-subtitle">
-            Enter your API key. It's saved securely to the macOS Keychain.
-          </p>
-          <div className="ob-key-wrap">
-            <div className="ob-key-label">API Key</div>
-            <div className="ob-key-row">
-              <input
-                className="ob-key-input"
-                type="password"
-                placeholder={placeholder}
-                value={apiKey}
-                onChange={(e) => onApiKeyChange(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && onSaveKey()}
-                autoFocus
-              />
-              <button
-                className="ob-btn-secondary"
-                onClick={onSaveKey}
-                disabled={savingKey || !apiKey.trim()}
-              >
-                {savingKey ? "Saving…" : "Save"}
-              </button>
-            </div>
-            {keySaved && (
-              <div className="ob-key-saved">
-                <span>✓</span> Saved to Keychain
+    <div className="ob-shell">
+      <div className="ob-halo" aria-hidden="true" />
+
+      {/* GPU-only hairline progress bar */}
+      <div className="ob-progress" aria-hidden="true">
+        <div
+          className="ob-progress-fill"
+          style={{ transform: `scaleX(${progressRatio})` }}
+        />
+      </div>
+
+      {/* Overlay-compatible drag bar */}
+      <header className="ob-topbar" data-tauri-drag-region>
+        <div className="ob-topbar-spacer" data-tauri-drag-region />
+        <span className="ob-brand" data-tauri-drag-region>
+          Whisp
+        </span>
+        <span className="ob-step-index" data-tauri-drag-region>
+          0{stepIdx + 1} / 0{STEPS.length}
+        </span>
+      </header>
+
+      <main className="ob-body">
+        <div className="ob-stage-wrap" key={animKey}>
+          {/* ── Step 1: Welcome ── */}
+          {step === "welcome" && (
+            <div className="ob-hero">
+              <div className="ob-wave-stage ob-in-1">
+                <LivingWave width={220} height={48} active />
               </div>
-            )}
-          </div>
-        </>
-      )}
-      {isLocal && (
-        <>
-          <p className="ob-subtitle">
-            Download a Whisper model to transcribe audio on-device. No API key
-            required.
-          </p>
-          {downloadedModels.length > 0 && (
-            <div className="ob-key-wrap">
-              <div className="ob-key-label">Active model</div>
-              <select
-                className="ob-model-select"
-                value={selectedModel}
-                onChange={(e) => onSelectModel(e.target.value)}
-              >
-                {downloadedModels.map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-          {downloadingModel ? (
-            <div className="ob-dl-progress">
-              <div className="ob-key-label" style={{ marginBottom: 10 }}>
-                Downloading {downloadingModel}…
-              </div>
-              <div className="ob-dl-bar">
-                <div className="ob-dl-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <div className="ob-dl-meta">
-                <span>{pct}%</span>
+              <h1 className="ob-title ob-title--hero ob-in-2">
+                Your voice,
+                <br />
+                instantly typed.
+              </h1>
+              <p className="ob-subtitle ob-in-3">
+                A quiet acoustic instrument that lives in your macOS menu bar.
+                Ready to tune in under a minute.
+              </p>
+              <div className="ob-cta-row ob-in-3">
                 <button
-                  className="ob-btn-ghost"
-                  style={{ fontSize: 11, padding: 0 }}
-                  onClick={onAbort}
+                  type="button"
+                  className="ob-btn-primary"
+                  onClick={next}
                 >
-                  Cancel
+                  Begin Setup →
                 </button>
               </div>
             </div>
-          ) : (
-            notDownloaded.length > 0 && (
-              <div className="ob-cards">
-                {notDownloaded.map((m) => (
-                  <button
-                    key={m.name}
-                    className="ob-card"
-                    onClick={() => onDownloadModel(m.name)}
-                  >
-                    <div className="ob-card-body" style={{ textAlign: "left" }}>
-                      <div className="ob-card-title">{m.name}</div>
-                      <div className="ob-card-desc">
-                        {m.description} · {m.size_mb} MB
-                      </div>
-                    </div>
-                    <span className="ob-card-tag ob-tag-local">Download</span>
-                  </button>
-                ))}
-              </div>
-            )
           )}
-        </>
+
+          {/* ── Step 2: Microphone ── */}
+          {step === "microphone" && (
+            <div className="ob-center-col ob-in-1">
+              <span className="ob-kicker">AUDIO CAPTURE</span>
+              <h1 className="ob-title">Let Whisp hear you</h1>
+              <p className="ob-subtitle">
+                Audio is captured only while you hold your trigger key and is
+                never stored permanently.
+              </p>
+              {micGranted ? (
+                <div className="ob-ok-banner">
+                  <CheckIcon size={14} /> Microphone connected and ready
+                </div>
+              ) : (
+                <div className="ob-perm-actions">
+                  <button
+                    type="button"
+                    className="ob-btn-primary"
+                    onClick={requestMic}
+                    disabled={micRequesting}
+                  >
+                    {micRequesting ? "Requesting…" : "Enable Microphone"}
+                  </button>
+                  <button
+                    type="button"
+                    className="ob-btn-ghost"
+                    onClick={() => invoke("open_microphone_settings")}
+                  >
+                    Open Settings ↗
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Step 3: Engine ── */}
+          {step === "engine" && (
+            <div className="ob-wide-col ob-in-1">
+              <span className="ob-kicker">SPEECH ENGINE</span>
+              <h1 className="ob-title">How should Whisp listen?</h1>
+              <div
+                className="ob-engine-grid"
+                role="radiogroup"
+                aria-label="Speech Engine"
+              >
+                {ENGINES.map((eng) => {
+                  const selected = provider === eng.value;
+                  return (
+                    <button
+                      key={eng.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`ob-eng-card${selected ? " selected" : ""}`}
+                      onClick={() => setProvider(eng.value)}
+                    >
+                      <div className="ob-eng-head">
+                        <strong>{eng.label}</strong>
+                        <span className={`ob-card-tag ob-tag-${eng.kind}`}>
+                          {eng.badge}
+                        </span>
+                      </div>
+                      <p>{eng.desc}</p>
+                      <div className="ob-meters">
+                        <span className="ob-meter-item">
+                          Speed
+                          <span className="ob-pips" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <i
+                                key={n}
+                                className={n <= eng.speed ? "is-on" : undefined}
+                              />
+                            ))}
+                          </span>
+                        </span>
+                        <span className="ob-meter-item">
+                          Privacy
+                          <span className="ob-pips" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <i
+                                key={n}
+                                className={
+                                  n <= eng.privacy ? "is-on" : undefined
+                                }
+                              />
+                            ))}
+                          </span>
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ── Step 4: Engine Setup ── */}
+          {step === "engine_setup" && (
+            <div className="ob-wide-col ob-in-1">
+              <span className="ob-kicker">
+                CONFIGURE · {ENGINE_LABELS[provider].toUpperCase()}
+              </span>
+              <h1 className="ob-title">
+                {provider === "local_whisper"
+                  ? "Pick your on-device model"
+                  : "Store your API key"}
+              </h1>
+
+              {provider !== "local_whisper" ? (
+                <>
+                  <p className="ob-subtitle">
+                    Your key is encrypted in the macOS Keychain and never shared
+                    anywhere else.
+                  </p>
+                  <div className="ob-key-row">
+                    <input
+                      className="ob-key-input"
+                      type="password"
+                      placeholder={
+                        provider === "open_a_i"
+                          ? "sk-…"
+                          : provider === "groq"
+                            ? "gsk_…"
+                            : "AIza…"
+                      }
+                      value={apiKey}
+                      onChange={(e) => {
+                        setApiKey(e.target.value);
+                        setKeySaved(false);
+                      }}
+                      onKeyDown={(e) => e.key === "Enter" && saveApiKey()}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="ob-btn-primary"
+                      onClick={saveApiKey}
+                      disabled={savingKey || !apiKey.trim()}
+                    >
+                      {savingKey ? "Saving…" : "Save Key"}
+                    </button>
+                  </div>
+                  {keySaved && (
+                    <div className="ob-ok-banner">
+                      <CheckIcon size={13} /> Saved to macOS Keychain
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="ob-model-stack">
+                  {models.map((m) => {
+                    const isDownloaded = downloadedModels.includes(m.name);
+                    const isDownloading = downloadingModel === m.name;
+                    const isActive = isDownloaded && selectedModel === m.name;
+                    return (
+                      <div
+                        key={m.name}
+                        className={`ob-model-card${isActive ? " is-active" : ""}`}
+                      >
+                        <div className="ob-model-copy">
+                          <div className="ob-model-name">
+                            {m.name} <span>{m.size_mb} MB</span>
+                          </div>
+                          <div className="ob-model-desc">{m.description}</div>
+                        </div>
+                        {isActive ? (
+                          <span className="ob-ok-tag">
+                            <CheckIcon size={11} /> Ready
+                          </span>
+                        ) : isDownloading ? (
+                          <div className="ob-dl">
+                            <div className="ob-dl-bar">
+                              <div
+                                className="ob-dl-fill"
+                                style={{ transform: `scaleX(${dlPct / 100})` }}
+                              />
+                            </div>
+                            <span className="ob-dl-pct">{dlPct}%</span>
+                            <button
+                              type="button"
+                              className="ob-btn-ghost ob-btn-xs"
+                              onClick={() => invoke("abort_model_download")}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : isDownloaded ? (
+                          <button
+                            type="button"
+                            className="ob-btn-secondary"
+                            onClick={() => setSelectedModel(m.name)}
+                          >
+                            Select
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="ob-btn-secondary"
+                            onClick={() => downloadModel(m.name)}
+                            disabled={downloadingModel !== null}
+                          >
+                            Download
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── Step 5: Hotkey ── */}
+          {step === "hotkey" && (
+            <div className="ob-wide-col ob-in-1">
+              <span className="ob-kicker">TACTILE TRIGGER</span>
+              <h1 className="ob-title">Pick your dictation key</h1>
+              <div
+                className="ob-keycaps"
+                role="radiogroup"
+                aria-label="Dictation Hotkey"
+              >
+                {HOTKEY_OPTS.map((hk) => {
+                  const selected = hotkey === hk.value;
+                  return (
+                    <button
+                      key={hk.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={`ob-keycap${selected ? " selected" : ""}`}
+                      onClick={() => setHotkey(hk.value)}
+                    >
+                      <span className="ob-keycap-sym">
+                        {hk.value === "fn" ? (
+                          <GlobeIcon size={18} />
+                        ) : (
+                          hk.symbol
+                        )}
+                      </span>
+                      <span className="ob-keycap-side">{hk.side}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="ob-perm-row">
+                <span className="ob-perm-label">
+                  Input Monitoring (global hotkey detection)
+                </span>
+                {inputMonitoring ? (
+                  <span className="ob-ok-tag">
+                    <CheckIcon size={11} /> Granted
+                  </span>
+                ) : (
+                  <div className="ob-inline-actions">
+                    <button
+                      type="button"
+                      className="ob-btn-secondary"
+                      onClick={() => invoke("open_input_monitoring_settings")}
+                    >
+                      Open Settings ↗
+                    </button>
+                    <button
+                      type="button"
+                      className="ob-btn-ghost"
+                      onClick={async () =>
+                        setInputMonitoring(
+                          await invoke<boolean>("check_input_monitoring"),
+                        )
+                      }
+                    >
+                      Refresh
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── Step 6: Accessibility ── */}
+          {step === "permissions" && (
+            <div className="ob-center-col ob-in-1">
+              <span className="ob-kicker">FINAL PERMISSION</span>
+              <h1 className="ob-title">Allow text injection</h1>
+              <p className="ob-subtitle">
+                Grant Accessibility so Whisp can place your transcribed words
+                directly into any macOS text field.
+              </p>
+              {accessibility ? (
+                <div className="ob-ok-banner">
+                  <CheckIcon size={14} /> Accessibility granted
+                </div>
+              ) : (
+                <div className="ob-perm-actions">
+                  <button
+                    type="button"
+                    className="ob-btn-primary"
+                    onClick={() => invoke("open_accessibility_settings")}
+                  >
+                    Open System Settings ↗
+                  </button>
+                  <button
+                    type="button"
+                    className="ob-btn-secondary"
+                    onClick={async () =>
+                      setAccessibility(
+                        await invoke<boolean>("check_accessibility"),
+                      )
+                    }
+                  >
+                    Refresh
+                  </button>
+                </div>
+              )}
+              <p className="ob-footnote">
+                After enabling Whisp in System Settings, click Refresh — macOS
+                doesn&apos;t notify apps automatically.
+              </p>
+            </div>
+          )}
+
+          {/* ── Step 7: Done ── */}
+          {step === "done" && (
+            <div className="ob-hero">
+              <span className="ob-kicker ob-in-1">READY TO SPEAK</span>
+              <h1 className="ob-title ob-title--hero ob-in-2">
+                You&apos;re all set.
+              </h1>
+              <p className="ob-subtitle ob-in-2">
+                Hold <strong>{activeHotkey.short}</strong> anywhere to dictate
+                with <strong>{ENGINE_LABELS[provider]}</strong>. Press &amp;
+                hold below to feel the Whisper ribbon:
+              </p>
+              <button
+                type="button"
+                className={`ob-try-pill ob-in-3${practicing ? " is-live" : ""}`}
+                onPointerDown={() => setPracticing(true)}
+                onPointerUp={() => setPracticing(false)}
+                onPointerLeave={() => setPracticing(false)}
+                onPointerCancel={() => setPracticing(false)}
+              >
+                <LivingWave width={132} height={28} active={practicing} />
+                <span className="ob-try-label">
+                  {practicing
+                    ? "Listening…"
+                    : `Hold to test (${activeHotkey.short})`}
+                </span>
+              </button>
+              <div className="ob-cta-row ob-in-3">
+                <button
+                  type="button"
+                  className="ob-btn-primary"
+                  onClick={finish}
+                >
+                  Open Whisp →
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {!isFirst && !isLast && (
+        <footer className="ob-footer">
+          <div className="ob-footer-left">
+            <button type="button" className="ob-btn-ghost" onClick={prev}>
+              ← Back
+            </button>
+          </div>
+          <div className="ob-footer-right">
+            {step !== "microphone" && step !== "engine_setup" && (
+              <button type="button" className="ob-btn-ghost" onClick={next}>
+                Skip
+              </button>
+            )}
+            <button
+              type="button"
+              className="ob-btn-primary"
+              onClick={next}
+              disabled={!canContinue}
+            >
+              Continue →
+            </button>
+          </div>
+        </footer>
       )}
-    </>
-  );
-}
-
-function HotkeyStep({
-  hotkey,
-  inputMonitoring,
-  onSelect,
-  onOpenInputMonitoring,
-  onRefresh,
-}: {
-  hotkey: Hotkey;
-  inputMonitoring: boolean | null;
-  onSelect: (h: Hotkey) => void;
-  onOpenInputMonitoring: () => void;
-  onRefresh: () => void;
-}) {
-  return (
-    <>
-      <h1 className="ob-title">Choose Your Hotkey</h1>
-      <p className="ob-subtitle">
-        Hold this key to start dictating. You can change it later in Settings.
-      </p>
-      <div className="ob-hotkeys">
-        {HOTKEY_OPTS.map((o) => (
-          <button
-            key={o.value}
-            className={`ob-hotkey-opt${hotkey === o.value ? " selected" : ""}`}
-            onClick={() => onSelect(o.value)}
-          >
-            <span className="ob-hotkey-glyph">{o.glyph}</span>
-            <span className="ob-hotkey-label">{o.label}</span>
-          </button>
-        ))}
-      </div>
-      <div className="ob-perm-row" style={{ marginBottom: 0 }}>
-        <span className="ob-perm-label">Input Monitoring</span>
-        {inputMonitoring ? (
-          <span className="ob-perm-granted">✓ Granted</span>
-        ) : (
-          <span className="ob-perm-missing">Required to detect hotkeys</span>
-        )}
-      </div>
-      {!inputMonitoring && (
-        <div className="ob-perm-actions" style={{ marginTop: 8 }}>
-          <button className="ob-btn-secondary" onClick={onOpenInputMonitoring}>
-            Open Settings ↗
-          </button>
-          <button className="ob-btn-ghost" onClick={onRefresh}>
-            Refresh
-          </button>
-        </div>
-      )}
-    </>
-  );
-}
-
-function PermissionsStep({
-  accessibility,
-  onOpenAccessibility,
-  onRefresh,
-}: {
-  accessibility: boolean | null;
-  onOpenAccessibility: () => void;
-  onRefresh: () => void;
-}) {
-  return (
-    <>
-      <h1 className="ob-title">Grant Accessibility</h1>
-      <p className="ob-subtitle">
-        Accessibility access lets Whisp inject transcribed text into any app and
-        detect your hotkey globally.
-      </p>
-      <div className="ob-perm-row">
-        <span className="ob-perm-label">Accessibility</span>
-        {accessibility ? (
-          <span className="ob-perm-granted">✓ Granted</span>
-        ) : (
-          <span className="ob-perm-missing">Not granted yet</span>
-        )}
-      </div>
-      <div className="ob-perm-actions">
-        <button className="ob-btn-secondary" onClick={onOpenAccessibility}>
-          Open System Settings ↗
-        </button>
-        <button className="ob-btn-ghost" onClick={onRefresh}>
-          Refresh
-        </button>
-      </div>
-      <p
-        style={{
-          fontSize: 12,
-          color: "rgba(240,237,232,0.38)",
-          margin: 0,
-          maxWidth: 360,
-        }}
-      >
-        After granting access in System Settings, click Refresh — macOS doesn't
-        notify apps automatically.
-      </p>
-    </>
-  );
-}
-
-function DoneStep({
-  provider,
-  hotkey,
-}: {
-  provider: Provider;
-  hotkey: Hotkey;
-}) {
-  const hotkeyLabel =
-    HOTKEY_OPTS.find((o) => o.value === hotkey)?.label ?? hotkey;
-  return (
-    <>
-      <div className="ob-icon" style={{ fontSize: 52, lineHeight: 1 }}>
-        ◎
-      </div>
-      <h1 className="ob-title">You're All Set</h1>
-      <p className="ob-subtitle">
-        Whisp is ready. Hold your hotkey and start dictating.
-      </p>
-      <div className="ob-summary">
-        <div className="ob-summary-row">
-          <span className="ob-summary-key">Engine</span>
-          <span className="ob-summary-val">{ENGINE_LABELS[provider]}</span>
-        </div>
-        <div className="ob-summary-row">
-          <span className="ob-summary-key">Hotkey</span>
-          <span className="ob-summary-val">{hotkeyLabel}</span>
-        </div>
-      </div>
-    </>
+    </div>
   );
 }

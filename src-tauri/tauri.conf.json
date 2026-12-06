@@ -8,6 +8,8 @@
       {
         "label": "settings",
         "title": "Whisp2 Settings",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 820,
         "height": 660,
         "minWidth": 720,
