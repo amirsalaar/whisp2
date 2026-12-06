@@ -33,7 +33,9 @@ body {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+textarea:focus-visible,
+[role="switch"]:focus-visible,
+[role="radio"]:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
@@ -384,11 +386,6 @@ textarea:focus-visible {
   gap: 7px;
 }
 
-/* Elevate the active section above siblings whenever a popover is open */
-.section-group:has(.native-popover) {
-  z-index: var(--z-popover);
-}
-
 .section-label {
   font-size: 12px;
   font-weight: 600;
@@ -547,14 +544,15 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-.native-popover {
-  position: absolute;
-  top: calc(100% + 5px);
-  inset-inline-end: 0;
+.native-select-positioner {
   z-index: var(--z-popover);
+  outline: none;
+}
+
+.native-popover {
   min-width: 224px;
   max-width: 280px;
-  max-height: 260px;
+  max-height: min(260px, var(--available-height, 260px));
   overflow-y: auto;
   padding: 5px;
   border-radius: var(--radius-md);
@@ -563,20 +561,23 @@ textarea:focus-visible {
   -webkit-backdrop-filter: blur(16px) saturate(160%);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-floating), var(--card-highlight);
-  transform-origin: top right;
+  transform-origin: var(--transform-origin);
   opacity: 1;
-  transform: scale(1) translateY(0);
+  transform: scale(1);
+  outline: none;
   transition:
-    opacity 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
-  @starting-style {
-    opacity: 0;
-    transform: scale(0.95) translateY(-3px);
-  }
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
 }
 
-[dir="rtl"] .native-popover {
-  transform-origin: top left;
+.native-popover[data-starting-style],
+.native-popover[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.95);
+}
+
+.native-select-list {
+  outline: none;
 }
 
 .native-popover-item {
@@ -593,19 +594,20 @@ textarea:focus-visible {
   font-size: 12.5px;
   text-align: start;
   cursor: pointer;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 100ms ease;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .native-popover-item:hover {
-    background: var(--amber);
-    color: var(--amber-fg);
-  }
+.native-popover-item[data-highlighted] {
+  background: var(--amber);
+  color: var(--amber-fg);
+}
 
-  .native-popover-item:hover .native-popover-meta {
-    color: inherit;
-    opacity: 0.78;
-  }
+.native-popover-item[data-highlighted] .native-popover-meta {
+  color: inherit;
+  opacity: 0.78;
 }
 
 .native-popover-check {
@@ -669,7 +671,11 @@ textarea:focus-visible {
 .native-seg-btn {
   position: relative;
   z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: none;
+  border-radius: 6px;
   background: transparent;
   padding: 4px 11px;
   font-family: var(--font-sans);
@@ -678,15 +684,18 @@ textarea:focus-visible {
   color: var(--text-muted);
   text-align: center;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition: color var(--dur-fast) ease;
 }
 
-.native-seg-btn.is-active {
+.native-seg-btn[data-checked] {
   color: var(--text);
 }
 
 /* ── Tactile macOS Switch (GPU-only transform) ───────────────────────────── */
 .native-switch {
+  display: inline-block;
   position: relative;
   width: 38px;
   height: 22px;
@@ -699,7 +708,7 @@ textarea:focus-visible {
   transition: background-color 200ms var(--ease-out);
 }
 
-.native-switch.is-on {
+.native-switch[data-checked] {
   background: var(--toggle-on);
 }
 
@@ -714,7 +723,7 @@ textarea:focus-visible {
   transition: transform var(--dur-med) var(--ease-out);
 }
 
-.native-switch.is-on .native-switch-thumb {
+.native-switch[data-checked] .native-switch-thumb {
   transform-origin: right center;
   transform: translateX(16px);
 }
@@ -723,7 +732,7 @@ textarea:focus-visible {
   transform: scaleX(1.16);
 }
 
-.native-switch.is-on:active .native-switch-thumb {
+.native-switch[data-checked]:active .native-switch-thumb {
   transform: translateX(16px) scaleX(1.16);
 }
 
@@ -1560,27 +1569,30 @@ textarea:focus-visible {
 }
 
 /* ── Paste-ready overlay (iOS) ───────────────────────────────────────────── */
-.paste-ready-overlay {
+.paste-ready-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-modal);
   background: rgba(20, 19, 17, 0.58);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out);
+}
+
+.paste-ready-backdrop[data-starting-style],
+.paste-ready-backdrop[data-ending-style] {
+  opacity: 0;
+}
+
+.paste-ready-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
-  animation: pasteFade 180ms var(--ease-out);
-}
-
-@keyframes pasteFade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .paste-ready-card {
@@ -1595,7 +1607,18 @@ textarea:focus-visible {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  animation: fadeUp 220ms var(--ease-out);
+  outline: none;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 200ms var(--ease-out),
+    transform 200ms var(--ease-out);
+}
+
+.paste-ready-card[data-starting-style],
+.paste-ready-card[data-ending-style] {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
 }
 
 .paste-ready-check {
@@ -1672,11 +1695,19 @@ textarea:focus-visible {
 
 /* ── Accessibility: Reduced Motion & Reduced Transparency ────────────────── */
 @media (prefers-reduced-motion: reduce) {
-  .paste-ready-card {
-    animation: pasteFade 140ms ease both;
+  .paste-ready-card,
+  .native-popover {
+    transition: opacity 140ms ease;
   }
 
-  .native-popover,
+  .paste-ready-card[data-starting-style],
+  .paste-ready-card[data-ending-style],
+  .native-popover[data-starting-style],
+  .native-popover[data-ending-style] {
+    opacity: 0;
+    transform: none;
+  }
+
   .save-pill,
   .header-status-pill {
     transition: opacity 140ms ease;
@@ -1716,7 +1747,7 @@ textarea:focus-visible {
     transform: none;
   }
 
-  .native-switch.is-on:active .native-switch-thumb {
+  .native-switch[data-checked]:active .native-switch-thumb {
     transform: translateX(16px);
   }
 }

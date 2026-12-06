@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Dialog } from "@base-ui/react/dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -978,30 +979,29 @@ export default function App() {
 
   return (
     <div className={`app${isIos ? " app--ios" : ""}`}>
-      {pasteReady !== null && (
-        <div
-          className="paste-ready-overlay"
-          onClick={() => setPasteReady(null)}
-        >
-          <div
-            className="paste-ready-card"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="paste-ready-check">✓</div>
-            <h2>Copied to clipboard</h2>
-            <div className="paste-ready-preview">{pasteReady}</div>
-            <p className="paste-ready-hint">
-              Open your app, long-press the text field, tap <b>Paste</b>.
-            </p>
-            <button
-              className="paste-ready-done"
-              onClick={() => setPasteReady(null)}
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
+      <Dialog.Root
+        open={pasteReady !== null}
+        onOpenChange={(open) => {
+          if (!open) setPasteReady(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Backdrop className="paste-ready-backdrop" />
+          <Dialog.Viewport className="paste-ready-overlay">
+            <Dialog.Popup className="paste-ready-card">
+              <div className="paste-ready-check" aria-hidden="true">
+                ✓
+              </div>
+              <Dialog.Title>Copied to clipboard</Dialog.Title>
+              <div className="paste-ready-preview">{pasteReady}</div>
+              <Dialog.Description className="paste-ready-hint">
+                Open your app, long-press the text field, tap <b>Paste</b>.
+              </Dialog.Description>
+              <Dialog.Close className="paste-ready-done">Done</Dialog.Close>
+            </Dialog.Popup>
+          </Dialog.Viewport>
+        </Dialog.Portal>
+      </Dialog.Root>
 
       {/* ── Frosted macOS Sidebar ── */}
       {!isIos && (

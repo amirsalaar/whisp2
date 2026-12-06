@@ -1,4 +1,8 @@
 import { useEffect, useRef, useState } from "react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
+import { Select } from "@base-ui/react/select";
+import { Switch } from "@base-ui/react/switch";
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -47,8 +51,8 @@ function IconChevron({ size = 11 }: { size?: number }) {
 }
 
 /**
- * Native macOS-style trigger-anchored translucent popover menu.
- * Opens from `scale(0.95) + opacity: 0` with `transform-origin: top right`.
+ * Native macOS-style trigger-anchored translucent popover menu backed by Base UI Select.
+ * Provides keyboard navigation, typeahead, focus restoration, and collision-aware portaling.
  */
 export function NativeSelect<T extends string>({
   value,
@@ -61,80 +65,69 @@ export function NativeSelect<T extends string>({
   onChange: (next: T) => void;
   ariaLabel: string;
 }) {
-  const [open, setOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDocDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocDown);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [open]);
-
   const current = options.find((o) => o.value === value) ?? options[0];
 
   return (
-    <div className="native-select-wrap" ref={rootRef}>
-      <button
-        type="button"
-        className={`native-select-trigger${open ? " is-open" : ""}`}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label={ariaLabel}
-        onClick={() => setOpen((o) => !o)}
+    <div className="native-select-wrap">
+      <Select.Root
+        value={value}
+        items={options}
+        onValueChange={(next) => {
+          if (next !== null) onChange(next);
+        }}
       >
-        <span className="native-select-label">{current?.label ?? value}</span>
-        <span className="native-select-chevron" aria-hidden="true">
-          <IconChevron size={11} />
-        </span>
-      </button>
-      {open && (
-        <div className="native-popover" role="listbox" aria-label={ariaLabel}>
-          {options.map((opt) => {
-            const selected = opt.value === value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={selected}
-                className={`native-popover-item${selected ? " is-selected" : ""}`}
-                onClick={() => {
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-              >
-                <span className="native-popover-check" aria-hidden="true">
-                  {selected && <IconCheck size={11} />}
-                </span>
-                <span className="native-popover-text">
-                  <span className="native-popover-title">{opt.label}</span>
-                  {opt.meta && (
-                    <span className="native-popover-meta">{opt.meta}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
+        <Select.Trigger
+          className="native-select-trigger"
+          aria-label={ariaLabel}
+        >
+          <span className="native-select-label">{current?.label ?? value}</span>
+          <Select.Icon className="native-select-chevron">
+            <IconChevron size={11} />
+          </Select.Icon>
+        </Select.Trigger>
+        <Select.Portal>
+          <Select.Positioner
+            className="native-select-positioner"
+            side="bottom"
+            align="end"
+            sideOffset={5}
+            alignItemWithTrigger={false}
+          >
+            <Select.Popup className="native-popover">
+              <Select.List className="native-select-list">
+                {options.map((opt) => (
+                  <Select.Item
+                    key={opt.value}
+                    value={opt.value}
+                    label={opt.label}
+                    className="native-popover-item"
+                  >
+                    <span className="native-popover-check" aria-hidden="true">
+                      <Select.ItemIndicator>
+                        <IconCheck size={11} />
+                      </Select.ItemIndicator>
+                    </span>
+                    <span className="native-popover-text">
+                      <Select.ItemText className="native-popover-title">
+                        {opt.label}
+                      </Select.ItemText>
+                      {opt.meta && (
+                        <span className="native-popover-meta">{opt.meta}</span>
+                      )}
+                    </span>
+                  </Select.Item>
+                ))}
+              </Select.List>
+            </Select.Popup>
+          </Select.Positioner>
+        </Select.Portal>
+      </Select.Root>
     </div>
   );
 }
 
 /**
- * macOS segmented control with a GPU-only sliding pill thumb (`translateX`).
+ * macOS segmented control backed by Base UI RadioGroup with a GPU-only sliding pill thumb (`translateX`).
  * Uses equal-width grid columns so the thumb never animates `width`.
  * Enables sliding only after initial paint (`is-ready`) so load never animates.
  */
@@ -168,10 +161,11 @@ export function NativeSegmented<T extends string>({
   }, []);
 
   return (
-    <div
-      className={`native-seg${ready ? " is-ready" : ""}`}
-      role="radiogroup"
+    <RadioGroup
+      value={value}
+      onValueChange={(next) => onChange(next as T)}
       aria-label={ariaLabel}
+      className={`native-seg${ready ? " is-ready" : ""}`}
     >
       <span
         className="native-seg-thumb"
@@ -181,27 +175,21 @@ export function NativeSegmented<T extends string>({
           transform: `translateX(${activeIdx * 100}%)`,
         }}
       />
-      {options.map((opt) => {
-        const active = opt.value === value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            className={`native-seg-btn${active ? " is-active" : ""}`}
-            onClick={() => onChange(opt.value)}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
-    </div>
+      {options.map((opt) => (
+        <Radio.Root
+          key={opt.value}
+          value={opt.value}
+          className="native-seg-btn"
+        >
+          {opt.label}
+        </Radio.Root>
+      ))}
+    </RadioGroup>
   );
 }
 
 /**
- * Tactile macOS switch with subtle thumb elongation on pointer press.
+ * Tactile macOS switch backed by Base UI Switch with subtle thumb elongation on pointer press.
  */
 export function NativeSwitch({
   checked,
@@ -213,16 +201,14 @@ export function NativeSwitch({
   ariaLabel: string;
 }) {
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
+    <Switch.Root
+      checked={checked}
+      onCheckedChange={onChange}
       aria-label={ariaLabel}
-      className={`native-switch${checked ? " is-on" : ""}`}
-      onClick={() => onChange(!checked)}
+      className="native-switch"
     >
-      <span className="native-switch-thumb" />
-    </button>
+      <Switch.Thumb className="native-switch-thumb" />
+    </Switch.Root>
   );
 }
 

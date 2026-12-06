@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { Radio } from "@base-ui/react/radio";
+import { RadioGroup } from "@base-ui/react/radio-group";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./Onboarding.css";
@@ -483,59 +485,54 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             <div className="ob-wide-col ob-in-1">
               <span className="ob-kicker">SPEECH ENGINE</span>
               <h1 className="ob-title">How should Whisp listen?</h1>
-              <div
+              <RadioGroup
+                value={provider}
+                onValueChange={(next) => setProvider(next as Provider)}
                 className="ob-engine-grid"
-                role="radiogroup"
                 aria-label="Speech Engine"
               >
-                {ENGINES.map((eng) => {
-                  const selected = provider === eng.value;
-                  return (
-                    <button
-                      key={eng.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`ob-eng-card${selected ? " selected" : ""}`}
-                      onClick={() => setProvider(eng.value)}
-                    >
-                      <div className="ob-eng-head">
-                        <strong>{eng.label}</strong>
-                        <span className={`ob-card-tag ob-tag-${eng.kind}`}>
-                          {eng.badge}
+                {ENGINES.map((eng) => (
+                  <Radio.Root
+                    key={eng.value}
+                    value={eng.value}
+                    className="ob-eng-card"
+                  >
+                    <div className="ob-eng-head">
+                      <strong>{eng.label}</strong>
+                      <span className={`ob-card-tag ob-tag-${eng.kind}`}>
+                        {eng.badge}
+                      </span>
+                    </div>
+                    <p>{eng.desc}</p>
+                    <div className="ob-meters">
+                      <span className="ob-meter-item">
+                        Speed
+                        <span className="ob-pips" aria-hidden="true">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <i
+                              key={n}
+                              className={n <= eng.speed ? "is-on" : undefined}
+                            />
+                          ))}
                         </span>
-                      </div>
-                      <p>{eng.desc}</p>
-                      <div className="ob-meters">
-                        <span className="ob-meter-item">
-                          Speed
-                          <span className="ob-pips" aria-hidden="true">
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <i
-                                key={n}
-                                className={n <= eng.speed ? "is-on" : undefined}
-                              />
-                            ))}
-                          </span>
+                      </span>
+                      <span className="ob-meter-item">
+                        Privacy
+                        <span className="ob-pips" aria-hidden="true">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <i
+                              key={n}
+                              className={
+                                n <= eng.privacy ? "is-on" : undefined
+                              }
+                            />
+                          ))}
                         </span>
-                        <span className="ob-meter-item">
-                          Privacy
-                          <span className="ob-pips" aria-hidden="true">
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <i
-                                key={n}
-                                className={
-                                  n <= eng.privacy ? "is-on" : undefined
-                                }
-                              />
-                            ))}
-                          </span>
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
+                      </span>
+                    </div>
+                  </Radio.Root>
+                ))}
+              </RadioGroup>
             </div>
           )}
 
@@ -660,34 +657,29 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             <div className="ob-wide-col ob-in-1">
               <span className="ob-kicker">TACTILE TRIGGER</span>
               <h1 className="ob-title">Pick your dictation key</h1>
-              <div
+              <RadioGroup
+                value={hotkey}
+                onValueChange={(next) => setHotkey(next as Hotkey)}
                 className="ob-keycaps"
-                role="radiogroup"
                 aria-label="Dictation Hotkey"
               >
-                {HOTKEY_OPTS.map((hk) => {
-                  const selected = hotkey === hk.value;
-                  return (
-                    <button
-                      key={hk.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      className={`ob-keycap${selected ? " selected" : ""}`}
-                      onClick={() => setHotkey(hk.value)}
-                    >
-                      <span className="ob-keycap-sym">
-                        {hk.value === "fn" ? (
-                          <GlobeIcon size={18} />
-                        ) : (
-                          hk.symbol
-                        )}
-                      </span>
-                      <span className="ob-keycap-side">{hk.side}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                {HOTKEY_OPTS.map((hk) => (
+                  <Radio.Root
+                    key={hk.value}
+                    value={hk.value}
+                    className="ob-keycap"
+                  >
+                    <span className="ob-keycap-sym">
+                      {hk.value === "fn" ? (
+                        <GlobeIcon size={18} />
+                      ) : (
+                        hk.symbol
+                      )}
+                    </span>
+                    <span className="ob-keycap-side">{hk.side}</span>
+                  </Radio.Root>
+                ))}
+              </RadioGroup>
               <div className="ob-perm-row">
                 <span className="ob-perm-label">
                   Input Monitoring (global hotkey detection)

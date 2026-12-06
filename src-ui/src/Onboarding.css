@@ -224,6 +224,8 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition:
     border-color 150ms ease,
     background-color 150ms ease,
@@ -231,7 +233,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ob-eng-card:hover:not(.selected) {
+  .ob-eng-card:hover:not([data-checked]) {
     border-color: rgba(255, 248, 236, 0.2);
   }
 }
@@ -240,7 +242,7 @@
   transform: scale(0.98);
 }
 
-.ob-eng-card.selected {
+.ob-eng-card[data-checked] {
   border-color: var(--studio-amber);
   background: rgba(232, 169, 40, 0.11);
 }
@@ -445,13 +447,15 @@
   justify-content: center;
   gap: 4px;
   cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
   transition:
     transform 130ms var(--ease-out),
     border-color 140ms ease;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ob-keycap:hover:not(.selected) {
+  .ob-keycap:hover:not([data-checked]) {
     border-color: rgba(255, 248, 236, 0.28);
   }
 }
@@ -460,7 +464,7 @@
   transform: translateY(2px) scale(0.98);
 }
 
-.ob-keycap.selected {
+.ob-keycap[data-checked] {
   border-color: var(--studio-amber);
   color: #f0bc4c;
   box-shadow:
@@ -479,7 +483,7 @@
   color: #9e978e;
 }
 
-.ob-keycap.selected .ob-keycap-side {
+.ob-keycap[data-checked] .ob-keycap-side {
   color: #f0bc4c;
 }
 
