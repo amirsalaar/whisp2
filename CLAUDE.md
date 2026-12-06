@@ -88,6 +88,8 @@ make ui-build     # tsc + vite build
 
 ### Frontend (`src-ui/src/`)
 
+Before building or changing UI, read `DESIGN.md`.
+
 - **`App.tsx`** — single settings window; tabs: Settings, History, Dictionary, Permissions. All state is local React state; calls backend via `invoke`. No router, no state management library.
 - **`Onboarding.tsx`** — shown once on first launch (gated by `localStorage.whisp_onboarding_done`).
 - **`hud.ts`** — pure DOM script loaded in the HUD WebView (not in `App.tsx`). Listens for `hud_state` Tauri events; renders the floating HUD states imperatively. (Also subscribes to `audio_level`, but no current backend code path emits it — legacy listener.)
