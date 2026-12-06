@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-05
+
 ### Changed
 - **Developer ID code signing and Apple notarization on macOS.** Release builds
   are now signed with a stable Apple Developer ID Application certificate and
