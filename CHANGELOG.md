@@ -7,6 +7,13 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+- **Developer ID code signing and Apple notarization on macOS.** Release builds
+  are now signed with a stable Apple Developer ID Application certificate and
+  notarized by Apple, so Gatekeeper trusts downloads without manual quarantine
+  removal and macOS privacy permissions (Microphone, Accessibility, Input
+  Monitoring) persist across future updates.
+
 ## [1.8.0] - 2026-12-04
 
 ### Changed
