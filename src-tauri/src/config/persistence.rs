@@ -1,7 +1,12 @@
 use anyhow::Result;
-use std::path::PathBuf;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use uuid::Uuid;
 
 use super::models::{AppConfig, DEFAULT_GEMINI_MODEL, RETIRED_GEMINI_MODELS};
+
+const LEGACY_MIGRATED_MARKER: &str = ".legacy-migrated";
 
 pub fn app_support_dir() -> Result<PathBuf> {
     #[cfg(target_os = "ios")]
@@ -37,13 +42,28 @@ pub fn config_path() -> Result<PathBuf> {
     Ok(app_support_dir()?.join("config.json"))
 }
 
+/// Records that legacy `com.whisp.whisp-rs` migration has already run (or been
+/// superseded by a user reset) so old settings are never resurrected after
+/// `reset_app_data`.
+pub fn mark_legacy_migrated() -> Result<()> {
+    let marker = app_support_dir()?.join(LEGACY_MIGRATED_MARKER);
+    std::fs::write(&marker, b"1")?;
+    Ok(())
+}
+
 pub fn load() -> Result<AppConfig> {
     let path = config_path()?;
     if !path.exists() {
         #[cfg(target_os = "macos")]
-        if let Ok(mut old) = migrate_from_old_path(&path) {
-            retire_shutdown_gemini_model(&mut old);
-            return Ok(old);
+        {
+            let marker = app_support_dir()?.join(LEGACY_MIGRATED_MARKER);
+            if !marker.exists() {
+                if let Ok(mut old) = migrate_from_old_path(&path) {
+                    let _ = mark_legacy_migrated();
+                    retire_shutdown_gemini_model(&mut old);
+                    return Ok(old);
+                }
+            }
         }
         return Ok(AppConfig::default());
     }
@@ -71,41 +91,76 @@ fn retire_shutdown_gemini_model(config: &mut AppConfig) {
 pub fn save(config: &AppConfig) -> Result<()> {
     let path = config_path()?;
     let bytes = serde_json::to_vec_pretty(config)?;
-    std::fs::write(&path, bytes)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("config path has no parent directory"))?;
+    let tmp = parent.join(format!(".config.json.{}.tmp", Uuid::new_v4()));
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        #[cfg(unix)]
+        {
+            let _ = f.set_permissions(std::fs::Permissions::from_mode(0o600));
+        }
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+    }
+    std::fs::rename(&tmp, &path)?;
     Ok(())
 }
 
-/// One-time migration from com.whisp.whisp-rs → com.whisp2.app.
 #[cfg(target_os = "macos")]
-fn migrate_from_old_path(new_path: &PathBuf) -> Result<AppConfig> {
+fn is_regular_non_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|m| m.is_file() && !m.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+/// One-time migration from com.whisp.whisp-rs → com.whisp2.app.
+/// Refuses to follow symlinks in the legacy directory.
+#[cfg(target_os = "macos")]
+fn migrate_from_old_path(new_path: &Path) -> Result<AppConfig> {
     let home = std::env::var("HOME")?;
     let old_dir = PathBuf::from(&home)
         .join("Library")
         .join("Application Support")
         .join("com.whisp.whisp-rs");
-    let old_config = old_dir.join("config.json");
-    if !old_config.exists() {
-        anyhow::bail!("no old config");
+    let old_dir_meta = std::fs::symlink_metadata(&old_dir)?;
+    if old_dir_meta.file_type().is_symlink() || !old_dir_meta.is_dir() {
+        anyhow::bail!("legacy app support dir is not a real directory");
     }
-    let new_dir = new_path.parent().unwrap();
+
+    let old_config = old_dir.join("config.json");
+    if !is_regular_non_symlink(&old_config) {
+        anyhow::bail!("no old regular config");
+    }
+    let new_dir = new_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("new config path has no parent"))?;
     std::fs::create_dir_all(new_dir)?;
 
-    // Copy config
+    // Copy config (already validated as non-symlink regular file).
     let bytes = std::fs::read(&old_config)?;
     let config: AppConfig = serde_json::from_slice(&bytes)?;
-    std::fs::write(new_path, serde_json::to_vec_pretty(&config)?)?;
+    save(&config)?;
 
-    // Copy history.db if not already present
+    // Copy history.db if not already present and not a symlink.
     let old_db = old_dir.join("history.db");
     let new_db = new_dir.join("history.db");
-    if old_db.exists() && !new_db.exists() {
+    if is_regular_non_symlink(&old_db) && std::fs::symlink_metadata(&new_db).is_err() {
         let _ = std::fs::copy(&old_db, &new_db);
     }
 
-    // Copy models dir if not already present
+    // Copy models dir if not already present and not a symlink.
     let old_models = old_dir.join("models");
     let new_models = new_dir.join("models");
-    if old_models.exists() && !new_models.exists() {
+    let old_models_is_real_dir = std::fs::symlink_metadata(&old_models)
+        .map(|m| m.is_dir() && !m.file_type().is_symlink())
+        .unwrap_or(false);
+    if old_models_is_real_dir && std::fs::symlink_metadata(&new_models).is_err() {
         let _ = copy_dir_all(&old_models, &new_models);
     }
 
@@ -114,14 +169,19 @@ fn migrate_from_old_path(new_path: &PathBuf) -> Result<AppConfig> {
 }
 
 #[cfg(target_os = "macos")]
-fn copy_dir_all(src: &PathBuf, dst: &PathBuf) -> Result<()> {
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            // Never follow symlinks when migrating legacy directories.
+            continue;
+        }
         let dst_path = dst.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             copy_dir_all(&entry.path(), &dst_path)?;
-        } else {
+        } else if ft.is_file() {
             std::fs::copy(entry.path(), dst_path)?;
         }
     }
@@ -272,5 +332,46 @@ mod tests {
             std::fs::read(new_dir.join("history.db")).unwrap(),
             b"new-db"
         );
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn migrate_does_not_resurrect_after_reset_and_skips_symlinks() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let _g = HomeGuard::new(tmp.path());
+
+        let old_dir = tmp
+            .path()
+            .join("Library/Application Support/com.whisp.whisp-rs");
+        let old_models = old_dir.join("models");
+        std::fs::create_dir_all(&old_models).unwrap();
+
+        let secret = tmp.path().join("outside-secret.txt");
+        std::fs::write(&secret, b"top-secret").unwrap();
+        std::os::unix::fs::symlink(&secret, old_models.join("leak.bin")).unwrap();
+
+        let mut legacy = AppConfig::default();
+        legacy.openai_model = "legacy-model".into();
+        std::fs::write(
+            old_dir.join("config.json"),
+            serde_json::to_vec_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        // First load migrates legacy config but must NOT follow the symlink.
+        let loaded = load().expect("first load");
+        assert_eq!(loaded.openai_model, "legacy-model");
+        let new_dir = tmp
+            .path()
+            .join("Library/Application Support/com.whisp2.app");
+        assert!(!new_dir.join("models/leak.bin").exists());
+
+        // Simulate reset_app_data: remove config.json while .legacy-migrated stays.
+        std::fs::remove_file(new_dir.join("config.json")).unwrap();
+        mark_legacy_migrated().unwrap();
+
+        // Second load must return defaults rather than resurrecting legacy config.
+        let after_reset = load().expect("post-reset load");
+        assert_eq!(after_reset, AppConfig::default());
     }
 }

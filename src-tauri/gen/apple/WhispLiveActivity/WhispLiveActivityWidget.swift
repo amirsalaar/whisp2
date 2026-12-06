@@ -40,6 +40,7 @@ struct WhispLiveActivityWidget: Widget {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .privacySensitive()
                 }
             } compactLeading: {
                 Image(systemName: phaseIcon(context.state.phase))
@@ -76,6 +77,7 @@ private struct LockScreenView: View {
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.7))
                     .lineLimit(2)
+                    .privacySensitive()
             }
 
             Spacer()

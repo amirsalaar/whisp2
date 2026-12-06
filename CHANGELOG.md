@@ -7,6 +7,15 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.9.3] - 2026-12-06
+
+### Security
+- **Hardened macOS auto-updater.** Pinned Apple Developer ID signature verification (`codesign -R` matching `com.whisp2.app`, Developer ID CA/leaf OIDs, and the installed bundle's Team ID) before and after staging, removed `com.apple.quarantine` stripping, added pre-extraction ZIP traversal and symlink confinement checks, enforced `Info.plist` bundle ID and version monotonicity (anti-rollback), pinned GitHub download paths and redirect hops over HTTPS with response size caps, switched staging/backup/probe paths to random UUIDs, and replaced PATH-resolved `open`/`sleep` calls with absolute `/usr/bin/open` and `/bin/sleep`.
+- **Hardened GitHub Actions CI & Release pipeline.** Eliminated `$GITHUB_ENV` static heredoc injection (random per-run delimiter + CR stripping) and `github.ref_name` shell expression injection, moved frontend and Rust compilation ahead of Developer ID certificate import with immediate `.p12` cleanup, switched production releases to fail-closed notarized signing with post-build `codesign`/`spctl` verification, restricted release triggers to closed `[release*]` trailers and `main` ancestry, and added explicit read-only `permissions` and `persist-credentials: false` to CI.
+- **Hardened cloud APIs, Keychain IPC, HID typing, and hotkey listener.** Validated OpenAI/Groq API URLs (HTTPS-only for remote hosts, loopback HTTP permitted, metadata/link-local hosts blocked, redirects disabled), validated `gemini_model` identifiers and BCP-47 `language` tags, stopped returning raw Keychain secrets over `get_api_key` IPC while allowlisting key names, sanitized terminal control characters and enforced focus-drift + macOS Secure Event Input checks in `CGEvent` typing, and restricted `CGEventTap` to hardware-origin `FlagsChanged` events (`EVENT_SOURCE_UNIX_PROCESS_ID == 0`).
+- **Hardened local model integrity, privacy, and data wipe.** Pinned Hugging Face Whisper and Parakeet model downloads to immutable commit SHAs with streaming SHA-256 verification and HTTPS host-restricted redirects, confined local model path resolution against traversal, removed verbatim transcripts from rolling diagnostic logs, completed `reset_app_data` cleanup (SQLite `VACUUM`, `dictionary.json`, desktop/iOS logs, and legacy migration suppression without symlink following), and restored `#[cfg_attr(mobile, tauri::mobile_entry_point)]` onto `pub fn run()`.
+- **Hardened iOS companion and Rust–Swift FFI.** Replaced the hardcoded cleartext LAN `devUrl` with `http://localhost:1420`, switched `sqlite3_bind_text` bindings to `SQLITE_TRANSIENT`, authenticated Darwin stop notifications against the App Group session key, added `.privacySensitive()` to Lock Screen / Dynamic Island Live Activities, brought `WhispRecordIntent` into parity with `save_history`, `max_history_entries`, `dictionary.json`, URL/model validation, and redacted App Group error logging, and wrapped `whisp_transcribe_local_wav` in `std::panic::catch_unwind`.
+
 ## [1.9.2] - 2026-12-06
 
 ### Fixed

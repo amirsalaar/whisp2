@@ -58,7 +58,7 @@ pub fn open_microphone_settings() {
     #[cfg(target_os = "macos")]
     {
         let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
-        let _ = std::process::Command::new("open").arg(url).spawn();
+        let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
     }
     #[cfg(target_os = "ios")]
     {
@@ -94,7 +94,7 @@ pub fn has_accessibility() -> bool {
 #[cfg(target_os = "macos")]
 pub fn open_accessibility_settings() {
     let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
 }
 
 /// Returns true if Input Monitoring permission is granted via CGPreflightListenEventAccess().
@@ -120,5 +120,5 @@ pub fn request_input_monitoring() {
 #[cfg(target_os = "macos")]
 pub fn open_input_monitoring_settings() {
     let url = "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent";
-    let _ = std::process::Command::new("open").arg(url).spawn();
+    let _ = std::process::Command::new("/usr/bin/open").arg(url).spawn();
 }

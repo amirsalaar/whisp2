@@ -76,7 +76,7 @@ pub async fn transcribe(
                 .ok_or_else(|| anyhow::anyhow!(
                     "No Parakeet model downloaded. Choose one in Settings → Parakeet."
                 ))?;
-            let model_dir = crate::commands::model_download::resolve_model_path(stored)?
+            let model_dir = crate::commands::model_download::resolve_parakeet_model_path(stored)?
                 .to_string_lossy()
                 .into_owned();
             let provider = ParakeetProvider {

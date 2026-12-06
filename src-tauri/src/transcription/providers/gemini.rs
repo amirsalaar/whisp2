@@ -1,6 +1,15 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
+
+use crate::config::validation::{
+    sanitize_error_body, validate_gemini_model, validate_language,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Total request-size ceiling for inline audio on the Gemini API — 20 MB covering
 /// the prompt and every attached file. Whisp captures 16 kHz mono 16-bit WAV
@@ -20,12 +29,26 @@ impl GeminiProvider {
         Self { api_key, model }
     }
 
+    fn http_client() -> Result<reqwest::Client> {
+        reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            .https_only(true)
+            // Never forward x-goog-api-key across HTTP redirects.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(Into::into)
+    }
+
     pub async fn transcribe(&self, wav_bytes: Vec<u8>, language: Option<&str>) -> Result<String> {
-        if is_live_model(&self.model) {
+        let model = validate_gemini_model(&self.model)?;
+        let validated_lang = validate_language(language)?;
+
+        if is_live_model(model) {
             anyhow::bail!(
                 "{} is a streaming model that only works over the Gemini Live API, which Whisp \
                  does not speak. Choose gemini-3.5-transcribe in Settings instead.",
-                self.model
+                model
             );
         }
 
@@ -38,30 +61,39 @@ impl GeminiProvider {
             );
         }
 
-        if uses_transcription_api(&self.model) {
-            self.via_interactions(audio_b64, language).await
+        if uses_transcription_api(model) {
+            self.via_interactions(model, audio_b64, validated_lang).await
         } else {
-            self.via_generate_content(audio_b64, language).await
+            self.via_generate_content(model, audio_b64, validated_lang).await
         }
     }
 
     /// The dedicated `*-transcribe` speech-to-text models live only on the
     /// Interactions API, and they take their settings in a `transcription_config`
     /// block rather than a natural-language prompt.
-    async fn via_interactions(&self, audio_b64: String, language: Option<&str>) -> Result<String> {
-        let resp = reqwest::Client::new()
+    async fn via_interactions(
+        &self,
+        model: &str,
+        audio_b64: String,
+        language: Option<&str>,
+    ) -> Result<String> {
+        let resp = Self::http_client()?
             .post("https://generativelanguage.googleapis.com/v1beta/interactions")
             // Use the x-goog-api-key header (not ?key= in the URL) so the key
             // never lands in URL-bearing logs, crash reports, or proxy traces.
             .header("x-goog-api-key", &self.api_key)
-            .json(&interactions_body(&self.model, audio_b64, language))
+            .json(&interactions_body(model, audio_b64, language))
             .send()
             .await?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!("Gemini API error {}: {}", status, body));
+            return Err(anyhow::anyhow!(
+                "Gemini API error {}: {}",
+                status,
+                sanitize_error_body(&body)
+            ));
         }
 
         transcript_from_interaction(&resp.json().await?)
@@ -71,17 +103,18 @@ impl GeminiProvider {
     /// config — you ask them to transcribe in the prompt.
     async fn via_generate_content(
         &self,
+        model: &str,
         audio_b64: String,
         language: Option<&str>,
     ) -> Result<String> {
         let url = format!(
             "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
-            self.model
+            model
         );
 
         let prompt = match language {
             Some(lang) => format!(
-                "Transcribe the audio accurately in {}. Return only the transcription text, no commentary.",
+                "Transcribe the audio accurately in BCP-47 language code '{}'. Return only the transcription text, no commentary.",
                 lang
             ),
             None => "Transcribe the audio accurately. Return only the transcription text, no commentary."
@@ -102,7 +135,7 @@ impl GeminiProvider {
             }]
         });
 
-        let resp = reqwest::Client::new()
+        let resp = Self::http_client()?
             .post(&url)
             .header("x-goog-api-key", &self.api_key)
             .json(&body)
@@ -112,7 +145,11 @@ impl GeminiProvider {
         if !resp.status().is_success() {
             let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            return Err(anyhow::anyhow!("Gemini API error {}: {}", status, body));
+            return Err(anyhow::anyhow!(
+                "Gemini API error {}: {}",
+                status,
+                sanitize_error_body(&body)
+            ));
         }
 
         let resp: serde_json::Value = resp.json().await?;

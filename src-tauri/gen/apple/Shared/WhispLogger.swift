@@ -52,7 +52,9 @@ public enum WhispLogger {
     public static func error(_ tag: String, _ message: String, _ error: Error? = nil) {
         let suffix: String
         if let e = error as NSError? {
-            suffix = " | NSError(domain=\(e.domain), code=\(e.code), userInfo=\(e.userInfo))"
+            // Log only domain and code — never raw userInfo, which can contain
+            // full request URLs, query parameters, or sensitive response details.
+            suffix = " | NSError(domain=\(e.domain), code=\(e.code))"
         } else {
             suffix = ""
         }
@@ -71,7 +73,7 @@ public enum WhispLogger {
         try? FileManager.default.removeItem(at: url)
     }
 
-    // C-string allocation for FFI. Caller frees via `whisp_free_string`.
+    // C-string allocation for FFI. Caller frees via `whisp_log_free`.
     fileprivate static func readCString() -> UnsafeMutablePointer<CChar>? {
         let s = read()
         return s.withCString { src -> UnsafeMutablePointer<CChar>? in
@@ -91,7 +93,7 @@ public enum WhispLogger {
         lock.lock(); defer { lock.unlock() }
         let fm = FileManager.default
         if !fm.fileExists(atPath: url.path) {
-            try? data.write(to: url, options: .atomic)
+            try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return
         }
         // Rotate by truncate-and-replace once we exceed maxBytes. Keep the
@@ -106,7 +108,7 @@ public enum WhispLogger {
                     var truncated = Data("--- log rotated ---\n".utf8)
                     truncated.append(tail)
                     truncated.append(data)
-                    try? truncated.write(to: url, options: .atomic)
+                    try? truncated.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                     return
                 }
             }

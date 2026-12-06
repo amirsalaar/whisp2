@@ -21,7 +21,11 @@ pub fn get_app_version() -> String {
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn get_pending_update(state: State<'_, AppState>) -> Option<UpdateInfo> {
-    state.pending_update.read().unwrap().clone()
+    state
+        .pending_update
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -72,13 +76,19 @@ pub fn skip_update_version(
     state: State<'_, AppState>,
     version: String,
 ) -> Result<(), String> {
+    let (maj, min, pat) = updater::parse_semver(&version)
+        .ok_or_else(|| "Invalid version string; expected MAJOR.MINOR.PATCH.".to_string())?;
+    let normalized = format!("{maj}.{min}.{pat}");
     {
-        let mut cfg = state.config.write().unwrap();
-        cfg.skipped_update_version = Some(version);
+        let mut cfg = state.config.write().unwrap_or_else(|e| e.into_inner());
+        cfg.skipped_update_version = Some(normalized);
         crate::config::persistence::save(&cfg).map_err(|e| e.to_string())?;
     }
     {
-        let mut pending = state.pending_update.write().unwrap();
+        let mut pending = state
+            .pending_update
+            .write()
+            .unwrap_or_else(|e| e.into_inner());
         *pending = None;
     }
     updater::refresh_tray_menu(&app, None);
@@ -94,10 +104,10 @@ pub fn skip_update_version(_version: String) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn open_release_url(url: String) -> Result<(), String> {
-    if !url.starts_with(updater::GITHUB_RELEASES_URL_PREFIX) {
+    if !updater::is_trusted_release_page_url(&url) {
         return Err("Refusing to open non-Whisp release URL.".into());
     }
-    std::process::Command::new("open")
+    std::process::Command::new("/usr/bin/open")
         .arg(&url)
         .spawn()
         .map_err(|e| e.to_string())?;

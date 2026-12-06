@@ -62,7 +62,16 @@ pub unsafe extern "C" fn whisp_transcribe_local_wav(
     language: *const c_char,
     err_out: *mut *mut c_char,
 ) -> *mut c_char {
-    let result: Result<String, String> = (|| {
+    let write_err = |msg: String| {
+        if !err_out.is_null() {
+            let safe_msg = msg.replace('\0', " ");
+            if let Ok(c) = CString::new(safe_msg) {
+                *err_out = c.into_raw();
+            }
+        }
+    };
+
+    let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<String, String> {
         if wav_path.is_null() || model_path.is_null() {
             return Err("wav_path and model_path must not be null".to_string());
         }
@@ -81,12 +90,12 @@ pub unsafe extern "C" fn whisp_transcribe_local_wav(
         let language = if language.is_null() {
             None
         } else {
-            Some(
-                CStr::from_ptr(language)
-                    .to_str()
-                    .map_err(|e| format!("language utf-8: {e}"))?
-                    .to_string(),
-            )
+            let raw = CStr::from_ptr(language)
+                .to_str()
+                .map_err(|e| format!("language utf-8: {e}"))?;
+            crate::config::validation::validate_language(Some(raw))
+                .map_err(|e| format!("invalid language: {e}"))?
+                .map(|s| s.to_string())
         };
 
         let wav_bytes =
@@ -104,18 +113,22 @@ pub unsafe extern "C" fn whisp_transcribe_local_wav(
             .map_err(|e| format!("tokio runtime: {e}"))?;
         rt.block_on(provider.transcribe(wav_bytes))
             .map_err(|e| format!("transcribe: {e}"))
-    })();
+    }));
 
-    match result {
-        Ok(text) => CString::new(text)
-            .map(|c| c.into_raw())
-            .unwrap_or(ptr::null_mut()),
-        Err(msg) => {
-            if !err_out.is_null() {
-                if let Ok(c) = CString::new(msg) {
-                    *err_out = c.into_raw();
-                }
+    match caught {
+        Ok(Ok(text)) => match CString::new(text) {
+            Ok(c) => c.into_raw(),
+            Err(_) => {
+                write_err("transcription output contained interior NUL byte".to_string());
+                ptr::null_mut()
             }
+        },
+        Ok(Err(msg)) => {
+            write_err(msg);
+            ptr::null_mut()
+        }
+        Err(_) => {
+            write_err("internal panic in whisp_transcribe_local_wav".to_string());
             ptr::null_mut()
         }
     }

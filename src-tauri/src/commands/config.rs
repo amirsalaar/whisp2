@@ -1,7 +1,7 @@
 use tauri::State;
 
 use crate::config::models::AppConfig;
-use crate::config::persistence;
+use crate::config::{persistence, validation};
 use crate::AppState;
 
 #[cfg(target_os = "macos")]
@@ -11,6 +11,25 @@ use crate::hotkey::event_tap::device_mask_for_trigger;
 pub fn get_config(state: State<'_, AppState>) -> Result<AppConfig, String> {
     let config = state.config.read().unwrap().clone();
     Ok(config)
+}
+
+fn validate_incoming_config(config: &AppConfig) -> Result<(), String> {
+    validation::validate_cloud_api_url(&config.openai_api_url).map_err(|e| e.to_string())?;
+    validation::validate_cloud_api_url(&config.groq_api_url).map_err(|e| e.to_string())?;
+    validation::validate_gemini_model(&config.gemini_model).map_err(|e| e.to_string())?;
+    validation::validate_language(config.language.as_deref()).map_err(|e| e.to_string())?;
+    if let Some(ref p) = config.local_whisper_model_path {
+        if !p.trim().is_empty() {
+            crate::commands::model_download::resolve_model_path(p).map_err(|e| e.to_string())?;
+        }
+    }
+    if let Some(ref p) = config.parakeet_model_path {
+        if !p.trim().is_empty() {
+            crate::commands::model_download::resolve_parakeet_model_path(p)
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }
 
 /// Carries over the config fields the settings form doesn't own.
@@ -35,6 +54,7 @@ pub fn set_config(
     state: State<'_, AppState>,
     config: AppConfig,
 ) -> Result<(), String> {
+    validate_incoming_config(&config)?;
     let config = preserve_backend_owned_fields(config, &state.config.read().unwrap());
 
     // Update live hotkey mask so CGEventTap picks up changes immediately (macOS only).
@@ -88,20 +108,16 @@ pub fn set_config(
     persistence::save(&config).map_err(|e| e.to_string())
 }
 
-/// Reads an API key from the Keychain.
-///
-/// `async` on purpose. Tauri runs a **synchronous** command on the main thread,
-/// and a Keychain call can block there for a long time — indefinitely, if macOS
-/// decides to put up an "allow access" prompt (which it does whenever the binary's
-/// signature no longer matches the one that stored the item). While the main
-/// thread is parked, `NSApp`'s runloop stops turning: the floating island freezes
-/// mid-state, `run_on_main_thread` closures queue up without ever running, and
-/// global NSEvent monitors deliver nothing. An `async` command runs on Tauri's
-/// async runtime instead, so a slow or prompting Keychain can't wedge the UI.
-/// Same reasoning for [`set_api_key`] and [`delete_api_key`].
+/// Reports whether an API key is stored in the Keychain, returning the masked
+/// sentinel instead of the raw secret so credentials never cross IPC into a
+/// WebView. `async` on purpose so a prompting Keychain never wedges the UI.
 #[tauri::command]
 pub async fn get_api_key(key_name: String) -> Result<Option<String>, String> {
-    crate::keychain::get(&key_name).map_err(|e| e.to_string())
+    let key_name = validation::validate_api_key_name(&key_name).map_err(|e| e.to_string())?;
+    let present = crate::keychain::get(key_name)
+        .map_err(|e| e.to_string())?
+        .is_some();
+    Ok(present.then(|| MASKED_KEY_SENTINEL.to_string()))
 }
 
 /// The bullet placeholder the settings UI shows for an already-stored key.
@@ -130,42 +146,43 @@ fn validate_api_key(value: &str) -> Result<&str, String> {
 /// [`get_api_key`].
 #[tauri::command]
 pub async fn set_api_key(key_name: String, value: String) -> Result<(), String> {
+    let key_name = validation::validate_api_key_name(&key_name).map_err(|e| e.to_string())?;
     let key = validate_api_key(&value)?;
-    crate::keychain::set(&key_name, key).map_err(|e| e.to_string())
+    crate::keychain::set(key_name, key).map_err(|e| e.to_string())
 }
 
 /// Removes a stored API key. `async` to keep the Keychain off the main thread; see
 /// [`get_api_key`].
 #[tauri::command]
 pub async fn delete_api_key(key_name: String) -> Result<(), String> {
-    crate::keychain::delete(&key_name).map_err(|e| e.to_string())
+    let key_name = validation::validate_api_key_name(&key_name).map_err(|e| e.to_string())?;
+    crate::keychain::delete(key_name).map_err(|e| e.to_string())
 }
 
 /// Opens the HuggingFace whisper.cpp model page in the default browser.
 #[tauri::command]
 pub fn open_model_url() {
-    let _ = std::process::Command::new("open")
+    let _ = std::process::Command::new("/usr/bin/open")
         .arg("https://huggingface.co/ggerganov/whisper.cpp/tree/main")
         .spawn();
 }
 
-/// Wipe all user data: downloaded models, transcription history, config file,
-/// and Keychain-stored API keys. Resets the in-memory config to defaults and
-/// invalidates the cached WhisperContext. Hotkey/tray keep running, but the
-/// next launch (or settings re-open) starts as if first install.
+/// Wipe all user data: downloaded models, transcription history (with VACUUM),
+/// custom dictionary, diagnostic logs (macOS + iOS), config file, and
+/// Keychain-stored API keys. Marks legacy migration complete so old
+/// `com.whisp.whisp-rs` settings are never resurrected on the next launch.
 #[tauri::command]
 pub async fn reset_app_data(state: State<'_, AppState>) -> Result<(), String> {
     use std::fs;
 
-    // 1. History table
+    // 1. History table (DELETE + VACUUM to scrub freelist pages).
     crate::history::store::delete_all(&state.db)
         .await
         .map_err(|e| format!("clear history: {e}"))?;
 
     // 2. Models directory — delete downloaded models, leave the dir.
-    //    Whisper models are `*.bin` files; Parakeet models are subdirectories
-    //    of ONNX weights.
-    if let Ok(dir) = persistence::app_support_dir().map(|d| d.join("models")) {
+    if let Ok(app_dir) = persistence::app_support_dir() {
+        let dir = app_dir.join("models");
         if dir.exists() {
             for entry in fs::read_dir(&dir).map_err(|e| format!("read models dir: {e}"))? {
                 let entry = entry.map_err(|e| e.to_string())?;
@@ -177,14 +194,35 @@ pub async fn reset_app_data(state: State<'_, AppState>) -> Result<(), String> {
                 }
             }
         }
+
+        // 3. Dictionary file
+        let _ = fs::remove_file(app_dir.join("dictionary.json"));
+
+        // 4. Rolling diagnostic logs
+        let log_dir = app_dir.join("logs");
+        if let Ok(entries) = fs::read_dir(&log_dir) {
+            for entry in entries.flatten() {
+                if entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("whisp.log")
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
     }
 
-    // 3. Config file — delete so next load returns defaults
+    // 5. iOS App Group diagnostic log (no-op off iOS)
+    crate::commands::diagnostics::clear_ios_log();
+
+    // 6. Config file — delete and suppress legacy re-migration so next load returns defaults.
     if let Ok(p) = persistence::config_path() {
         let _ = fs::remove_file(&p);
     }
+    let _ = persistence::mark_legacy_migrated();
 
-    // 4. In-memory config + cached Whisper model
+    // 7. In-memory config + cached Whisper/Parakeet models
     {
         let mut lock = state.config.write().unwrap();
         *lock = AppConfig::default();
@@ -197,7 +235,7 @@ pub async fn reset_app_data(state: State<'_, AppState>) -> Result<(), String> {
         *ctx = (None, None);
     }
 
-    // 5. Keychain — best-effort, ignore not-found
+    // 8. Keychain — best-effort, ignore not-found
     for key in ["openai_api_key", "groq_api_key", "gemini_api_key"] {
         let _ = crate::keychain::delete(key);
     }

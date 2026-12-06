@@ -3,20 +3,18 @@ name: Release
 # Release model:
 #
 #   Three entry points, one job:
-#     1. Push of a vX.Y.Z tag    → build and publish that exact version
-#     2. workflow_dispatch        → pick bump (patch/minor/major) or explicit version
-#     3. Push to main whose HEAD  → opt-in via [release], [release:minor], [release:major]
-#        commit contains [release]   in the commit message
+#     1. Push of a vX.Y.Z tag    → build and publish that exact version (must be on main)
+#     2. workflow_dispatch        → pick bump (patch/minor/major) or explicit version (main only)
+#     3. Push to main whose HEAD  → opt-in via [release], [release:patch],
+#        commit contains trailer     [release:minor], or [release:major]
 #
-#   Version files (src-tauri/tauri.conf.json + src-tauri/Cargo.toml) are bumped
-#   on the runner before the build, then — after a successful publish — synced
-#   back to main in a single [skip ci] commit so local/dev builds report the
-#   real shipped version instead of the 0.1.0 placeholder.
+#   Version files (src-tauri/tauri.conf.json + src-tauri/Cargo.toml + Cargo.lock)
+#   are bumped on the runner before compilation, then — after a successful publish
+#   — synced back to main in a single [skip ci] commit.
 #
-#   Signing degrades gracefully based on which secrets are configured:
-#     notarized  — cert + all 3 notary creds  → signed + notarized DMG only
-#     signed     — cert only                  → signed, unnotarized DMG + ZIP
-#     adhoc      — no cert                    → ad-hoc signed DMG + ZIP
+#   Signing fails closed by default (requires Developer ID cert + Apple notarization
+#   secrets). An explicit workflow_dispatch with allow_unsigned=true can produce a
+#   prerelease build for testing without publishing to the live auto-updater channel.
 
 on:
   push:
@@ -40,6 +38,11 @@ on:
         required: false
         default: ""
         type: string
+      allow_unsigned:
+        description: "Allow non-notarized test prerelease if Apple signing secrets are missing"
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: release-${{ github.ref }}
@@ -52,12 +55,16 @@ jobs:
     permissions:
       contents: write
 
-    # Skip plain branch pushes without a [release] trailer.
+    # Require main for workflow_dispatch and exact closed [release*] trailers for main pushes.
     if: >
-      github.event_name == 'workflow_dispatch' || (github.event_name == 'push'
-      && startsWith(github.ref, 'refs/tags/')) || (github.event_name == 'push'
-      && github.ref == 'refs/heads/main' &&
-       contains(github.event.head_commit.message, '[release'))
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+      || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/'))
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main' && (
+          contains(github.event.head_commit.message, '[release]')
+          || contains(github.event.head_commit.message, '[release:patch]')
+          || contains(github.event.head_commit.message, '[release:minor]')
+          || contains(github.event.head_commit.message, '[release:major]')
+      ))
 
     steps:
       - name: Checkout (full history)
@@ -66,9 +73,12 @@ jobs:
           fetch-depth: 0
 
       # ── Resolve version ────────────────────────────────────────────────────
-      # HEAD_COMMIT_MSG is loaded via env: to prevent expression injection.
+      # All GitHub context values are passed via env: to prevent shell expression injection.
       - name: Resolve version
         env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
           HEAD_COMMIT_MSG: ${{ github.event.head_commit.message }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUMP: ${{ inputs.bump }}
@@ -94,11 +104,13 @@ jobs:
               || echo "v0.0.0"
           }
 
-          EVENT="${{ github.event_name }}"
-          REF_TYPE="${{ github.ref_type }}"
-
           if [[ "$EVENT" == "push" && "$REF_TYPE" == "tag" ]]; then
-            RAW="${{ github.ref_name }}"
+            git fetch origin main --depth=1 || git fetch origin main
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::Tag '${REF_NAME}' is not an ancestor of origin/main. Refusing release."
+              exit 1
+            fi
+            RAW="$REF_NAME"
             VERSION="${RAW#v}"
 
           elif [[ "$EVENT" == "workflow_dispatch" ]]; then
@@ -130,9 +142,11 @@ jobs:
           echo "TAG=v${VERSION}"  >> "$GITHUB_ENV"
           echo "Resolved: version=${VERSION}  tag=v${VERSION}"
 
-      # ── Signing mode ───────────────────────────────────────────────────────
+      # ── Signing mode (fail closed by default) ─────────────────────────────
       - name: Detect signing mode
         env:
+          EVENT: ${{ github.event_name }}
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
           CERT: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
           AID: ${{ secrets.APPLE_ID }}
           APW: ${{ secrets.APPLE_ID_PASSWORD }}
@@ -141,49 +155,23 @@ jobs:
           set -euo pipefail
           if [[ -n "$CERT" && -n "$AID" && -n "$APW" && -n "$TEAM" ]]; then
             echo "SIGNING_MODE=notarized" >> "$GITHUB_ENV"
+            echo "IS_PRERELEASE=false" >> "$GITHUB_ENV"
             echo "Mode: notarized"
-          elif [[ -n "$CERT" ]]; then
-            echo "SIGNING_MODE=signed" >> "$GITHUB_ENV"
-            echo "::warning::No notarization credentials — publishing signed but unnotarized."
+          elif [[ "$EVENT" == "workflow_dispatch" && "$ALLOW_UNSIGNED" == "true" ]]; then
+            echo "IS_PRERELEASE=true" >> "$GITHUB_ENV"
+            if [[ -n "$CERT" ]]; then
+              echo "SIGNING_MODE=signed" >> "$GITHUB_ENV"
+              echo "::warning::Publishing unnotarized prerelease (allow_unsigned=true)."
+            else
+              echo "SIGNING_MODE=adhoc" >> "$GITHUB_ENV"
+              echo "::warning::Publishing ad-hoc prerelease (allow_unsigned=true)."
+            fi
           else
-            echo "SIGNING_MODE=adhoc" >> "$GITHUB_ENV"
-            echo "::warning::No Developer ID certificate — publishing ad-hoc signed."
-          fi
-
-      # ── Certificate import ─────────────────────────────────────────────────
-      - name: Import Developer ID certificate
-        if: env.SIGNING_MODE != 'adhoc'
-        env:
-          CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
-          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
-        run: |
-          set -euo pipefail
-          echo "$CERT_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
-          KEYCHAIN_PASS="$(uuidgen)"
-          security create-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
-          security set-keychain-settings -lut 21600 "$RUNNER_TEMP/build.keychain-db"
-          security unlock-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
-          security import "$RUNNER_TEMP/cert.p12" \
-            -P "$CERT_PASSWORD" \
-            -A -t cert -f pkcs12 \
-            -k "$RUNNER_TEMP/build.keychain-db"
-          security set-key-partition-list -S apple-tool:,apple: \
-            -s -k "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
-          security list-keychains -d user -s "$RUNNER_TEMP/build.keychain-db" \
-            $(security list-keychains -d user | tr -d '"')
-          IDENTITY=$(security find-identity -v -p codesigning \
-            "$RUNNER_TEMP/build.keychain-db" \
-            | grep "Developer ID Application" \
-            | head -1 \
-            | sed -n 's/.*"\([^"]*\)".*/\1/p')
-          if [[ -z "$IDENTITY" ]]; then
-            echo "::error::Developer ID Application certificate not found"
+            echo "::error::Missing Developer ID signing or Apple notarization secrets. Refusing to publish degraded production release."
             exit 1
           fi
-          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
-          echo "Certificate imported: $IDENTITY"
 
-      # ── Toolchain setup ────────────────────────────────────────────────────
+      # ── Toolchain setup & unsigned build BEFORE unlocking signing key ──────
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -202,47 +190,109 @@ jobs:
           workspaces: ". -> target"
 
       - name: Install tauri-cli
-        run: cargo install tauri-cli --version "^2" --locked
+        run: cargo install tauri-cli --version "=2.13.0" --locked
 
-      - name: Install frontend dependencies
-        run: npm ci --prefix src-ui
-
-      # ── Version bump (runner-only, never committed back) ───────────────────
-      - name: Bump version in tauri.conf.json + Cargo.toml
+      - name: Install and build frontend
         run: |
           set -euo pipefail
-          jq ".version = \"$VERSION\"" src-tauri/tauri.conf.json \
-            > /tmp/tauri_conf_bumped.json
-          mv /tmp/tauri_conf_bumped.json src-tauri/tauri.conf.json
+          npm ci --prefix src-ui
+          npm run build --prefix src-ui
 
-          # BSD sed: "1,/pattern/" stops after first match — targets [package] only,
-          # not dependency version lines.
+      # ── Version bump (runner-only, synced after successful publish) ────────
+      - name: Bump version in tauri.conf.json + Cargo.toml + Cargo.lock
+        run: |
+          set -euo pipefail
+          TMP_CONF=$(mktemp "$RUNNER_TEMP/tauri_conf.XXXXXX")
+          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > "$TMP_CONF"
+          mv "$TMP_CONF" src-tauri/tauri.conf.json
+
+          # BSD sed: "1,/pattern/" stops after first match — targets [package] only.
           sed -i '' "1,/^version/ s/^version = \"[^\"]*\"/version = \"$VERSION\"/" \
             src-tauri/Cargo.toml
+          sed -i '' '/^name = "whisp-rs"$/{n;s/^version = ".*"/version = "'"$VERSION"'"/;}' \
+            Cargo.lock
 
           echo "tauri.conf.json: $(jq -r .version src-tauri/tauri.conf.json)"
           echo "Cargo.toml:      $(grep '^version' src-tauri/Cargo.toml | head -1)"
 
-      # ── Build ──────────────────────────────────────────────────────────────
-      # cargo tauri build automatically runs beforeBuildCommand (npm run build) first.
-      # APPLE_SIGNING_IDENTITY is injected via $GITHUB_ENV from the cert import step.
-      - name: Build (cargo tauri build)
+      # Compile Rust binary before importing the Developer ID certificate so
+      # build scripts, proc-macros, and ort-sys downloads run without signing keys.
+      - name: Compile Rust release binary (unsigned)
+        run: cargo build --release --locked --manifest-path src-tauri/Cargo.toml
+
+      # ── Certificate import (immediately before bundling & signing) ─────────
+      - name: Import Developer ID certificate
+        if: env.SIGNING_MODE != 'adhoc'
+        env:
+          CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          CERT_FILE=$(mktemp "$RUNNER_TEMP/cert.XXXXXX.p12")
+          trap 'rm -f "$CERT_FILE"' EXIT
+          chmod 600 "$CERT_FILE"
+          echo "$CERT_BASE64" | base64 -D > "$CERT_FILE"
+          KEYCHAIN_PASS="$(uuidgen)"
+          security create-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
+          security set-keychain-settings -lut 21600 "$RUNNER_TEMP/build.keychain-db"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
+          security import "$CERT_FILE" \
+            -P "$CERT_PASSWORD" \
+            -A -t cert -f pkcs12 \
+            -k "$RUNNER_TEMP/build.keychain-db"
+          rm -f "$CERT_FILE"
+          security set-key-partition-list -S apple-tool:,apple: \
+            -s -k "$KEYCHAIN_PASS" "$RUNNER_TEMP/build.keychain-db"
+          security list-keychains -d user -s "$RUNNER_TEMP/build.keychain-db" \
+            $(security list-keychains -d user | tr -d '"')
+          IDENTITY=$(security find-identity -v -p codesigning \
+            "$RUNNER_TEMP/build.keychain-db" \
+            | grep "Developer ID Application" \
+            | head -1 \
+            | sed -n 's/.*"\([^"]*\)".*/\1/p')
+          if [[ -z "$IDENTITY" ]]; then
+            echo "::error::Developer ID Application certificate not found"
+            exit 1
+          fi
+          echo "APPLE_SIGNING_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "Certificate imported: $IDENTITY"
+
+      # ── Bundle, sign & notarize ────────────────────────────────────────────
+      # Frontend and Rust binary are already compiled above; disable
+      # beforeBuildCommand so no npm scripts run while the signing keychain is unlocked.
+      - name: Bundle & Sign (cargo tauri build)
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          NO_BEFORE_BUILD='{"build":{"beforeBuildCommand":""}}'
           if [[ "$SIGNING_MODE" == "notarized" ]]; then
-            cargo tauri build
+            cargo tauri build --config "$NO_BEFORE_BUILD" -- --locked
           elif [[ "$SIGNING_MODE" == "signed" ]]; then
-            # Unset notarization vars so Tauri only signs, doesn't attempt notarization.
             unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-            cargo tauri build
+            cargo tauri build --config "$NO_BEFORE_BUILD" -- --locked
           else
             unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
-            APPLE_SIGNING_IDENTITY="-" cargo tauri build
+            APPLE_SIGNING_IDENTITY="-" cargo tauri build --config "$NO_BEFORE_BUILD" -- --locked
           fi
+
+      - name: Verify code signature & notarization
+        if: env.SIGNING_MODE != 'adhoc'
+        run: |
+          set -euo pipefail
+          APP_PATH="target/release/bundle/macos/Whisp2.app"
+          /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+          if [[ "$SIGNING_MODE" == "notarized" ]]; then
+            /usr/sbin/spctl --assess --type execute --verbose=2 "$APP_PATH"
+          fi
+
+      - name: Clean up keychain
+        if: always() && env.SIGNING_MODE != 'adhoc'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null || true
+          rm -f "$RUNNER_TEMP"/cert.*.p12 "$RUNNER_TEMP/cert.p12" 2>/dev/null || true
 
       # ── Artifacts ─────────────────────────────────────────────────────────
       - name: Collect and rename artifacts
@@ -257,7 +307,7 @@ jobs:
           # because Whisp's in-app auto-updater downloads and verifies it.
           ZIP_DEST="Whisp2-${VERSION}-aarch64.zip"
           # ditto preserves symlinks, xattrs, and signatures within .app bundles
-          ditto -c -k --keepParent \
+          /usr/bin/ditto -c -k --keepParent \
             "target/release/bundle/macos/Whisp2.app" \
             "$ZIP_DEST"
           echo "ZIP_PATH=$ZIP_DEST" >> "$GITHUB_ENV"
@@ -267,10 +317,8 @@ jobs:
           set -euo pipefail
           shasum -a 256 "$DMG_PATH" > "${DMG_PATH}.sha256"
           cat "${DMG_PATH}.sha256"
-          if [[ -n "$ZIP_PATH" ]]; then
-            shasum -a 256 "$ZIP_PATH" > "${ZIP_PATH}.sha256"
-            cat "${ZIP_PATH}.sha256"
-          fi
+          shasum -a 256 "$ZIP_PATH" > "${ZIP_PATH}.sha256"
+          cat "${ZIP_PATH}.sha256"
 
       # ── Release notes ──────────────────────────────────────────────────────
       - name: Generate release notes
@@ -282,31 +330,27 @@ jobs:
             | head -1 || true)
 
           if [[ -n "$PREV_TAG" ]]; then
-            CHANGES=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | head -60 || true)
+            CHANGES=$(git log "${PREV_TAG}..HEAD" --pretty=format:"- %s" --no-merges | tr -d '\r' | head -60 || true)
           else
-            CHANGES=$(git log HEAD --pretty=format:"- %s" --no-merges | head -20 || true)
+            CHANGES=$(git log HEAD --pretty=format:"- %s" --no-merges | tr -d '\r' | head -20 || true)
           fi
 
           SIGNING_NOTE=""
           if [[ "$SIGNING_MODE" == "signed" ]]; then
-            SIGNING_NOTE=$(printf '> **Note:** This build is Developer ID-signed but not notarized. If macOS blocks the app on first launch, right-click -> **Open**.')
+            SIGNING_NOTE=$(printf '> **Note:** This prerelease build is Developer ID-signed but not notarized.')
           elif [[ "$SIGNING_MODE" == "adhoc" ]]; then
-            SIGNING_NOTE=$(printf '> **Note:** This build is ad-hoc signed and not notarized. To bypass Gatekeeper after mounting the DMG:\n> ```\n> xattr -dr com.apple.quarantine /Applications/Whisp2.app\n> ```')
+            SIGNING_NOTE=$(printf '> **Note:** This prerelease build is ad-hoc signed for testing only.')
           fi
 
+          EOF_DELIM="RELEASE_NOTES_$(uuidgen)"
           {
-            echo 'RELEASE_NOTES<<RELEASE_NOTES_EOF'
+            echo "RELEASE_NOTES<<${EOF_DELIM}"
             printf "## Installation\n\nMount the DMG and drag **Whisp2.app** to /Applications.\n"
             printf "\n## What's Changed\n\n"
             echo "$CHANGES"
             [[ -n "$SIGNING_NOTE" ]] && printf "\n%s\n" "$SIGNING_NOTE"
-            echo 'RELEASE_NOTES_EOF'
+            echo "${EOF_DELIM}"
           } >> "$GITHUB_ENV"
-
-      - name: Clean up keychain
-        if: always() && env.SIGNING_MODE != 'adhoc'
-        run: security delete-keychain "$RUNNER_TEMP/build.keychain-db" 2>/dev/null ||
-          true
 
       # ── Publish ────────────────────────────────────────────────────────────
       - name: Publish GitHub Release
@@ -316,8 +360,8 @@ jobs:
           name: Whisp2 ${{ env.VERSION }}
           body: ${{ env.RELEASE_NOTES }}
           draft: false
-          prerelease: false
-          fail_on_unmatched_files: false
+          prerelease: ${{ env.IS_PRERELEASE == 'true' }}
+          fail_on_unmatched_files: true
           files: |
             ${{ env.DMG_PATH }}
             ${{ env.DMG_PATH }}.sha256
@@ -325,35 +369,20 @@ jobs:
             ${{ env.ZIP_PATH }}.sha256
 
       # ── Sync version back to main ──────────────────────────────────────────
-      # The bump above happens only on the runner, so the committed sources sit
-      # at the 0.1.0 placeholder and every local `make build` is mis-stamped.
-      # After a successful publish, commit the resolved version onto main so dev
-      # builds match the release. [skip ci] avoids retriggering CI; the step is
-      # a no-op when main already matches $VERSION.
-      # $VERSION is validated to ^[0-9]+\.[0-9]+\.[0-9]+$ in "Resolve version",
-      # so it is safe to interpolate into the commands below.
       - name: Sync version files back to main
-        if: success()
+        if: success() && env.IS_PRERELEASE != 'true'
         run: |
           set -euo pipefail
 
-          # Drop the runner-only working-tree edits (build artifacts stay; they
-          # are untracked and never staged) so we can switch onto a clean main.
           git checkout -- src-tauri/tauri.conf.json src-tauri/Cargo.toml Cargo.lock 2>/dev/null || true
           git fetch origin main
           git switch -C main origin/main
 
-          # Re-apply the resolved version on top of the latest main.
-          jq ".version = \"$VERSION\"" src-tauri/tauri.conf.json > /tmp/tc.json
-          mv /tmp/tc.json src-tauri/tauri.conf.json
-          # BSD sed (macos runner): "1,/pattern/" stops after the first match —
-          # targets [package] version, not dependency version lines.
+          TMP_TC=$(mktemp "$RUNNER_TEMP/tc.XXXXXX")
+          jq --arg v "$VERSION" '.version = $v' src-tauri/tauri.conf.json > "$TMP_TC"
+          mv "$TMP_TC" src-tauri/tauri.conf.json
           sed -i '' "1,/^version/ s/^version = \"[^\"]*\"/version = \"$VERSION\"/" \
             src-tauri/Cargo.toml
-          # Sync the whisp-rs entry in Cargo.lock directly: match the package
-          # header line, then rewrite the `version = ...` line that follows it.
-          # (A local workspace member's lock version mirrors its manifest, so
-          # `cargo update --precise` refuses it — edit the line deterministically.)
           sed -i '' '/^name = "whisp-rs"$/{n;s/^version = ".*"/version = "'"$VERSION"'"/;}' \
             Cargo.lock
 

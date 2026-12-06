@@ -3,7 +3,10 @@ use std::sync::{Arc, mpsc::SyncSender};
 
 use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
-use core_graphics::event::{CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType};
+use core_graphics::event::{
+    CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+    EventField,
+};
 
 use crate::app_context;
 use crate::config::models::HotkeyTrigger;
@@ -69,7 +72,24 @@ pub fn install(
                 CGEventTapPlacement::HeadInsertEventTap,
                 CGEventTapOptions::ListenOnly,
                 vec![CGEventType::FlagsChanged],
-                move |_proxy, _event_type, event| {
+                move |_proxy, event_type, event| {
+                    // Only accept genuine FlagsChanged events originating from hardware
+                    // (UNIX process ID == 0). Reject software-synthesized CGEvents posted
+                    // by other local processes so Whisp cannot be used as a confused
+                    // deputy to trigger microphone recording.
+                    if !matches!(event_type, CGEventType::FlagsChanged) {
+                        return None;
+                    }
+                    let source_pid =
+                        event.get_integer_value_field(EventField::EVENT_SOURCE_UNIX_PROCESS_ID);
+                    if source_pid != 0 {
+                        tracing::debug!(
+                            "ignoring synthetic FlagsChanged event from pid {}",
+                            source_pid
+                        );
+                        return None;
+                    }
+
                     let device_mask = mask_atom_cb.load(Ordering::Relaxed);
                     let raw: u64 = event.get_flags().bits();
                     let active = (raw & device_mask) != 0;

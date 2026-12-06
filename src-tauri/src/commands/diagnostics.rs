@@ -66,9 +66,13 @@ pub fn read_recent_logs() -> Result<String, String> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().starts_with("whisp.log"))
-                .unwrap_or(false)
+            let is_regular = std::fs::symlink_metadata(p)
+                .map(|m| m.is_file() && !m.file_type().is_symlink())
+                .unwrap_or(false);
+            is_regular
+                && p.file_name()
+                    .map(|n| n.to_string_lossy().starts_with("whisp.log"))
+                    .unwrap_or(false)
         })
         .collect();
 
@@ -82,7 +86,8 @@ pub fn read_recent_logs() -> Result<String, String> {
         if total >= MAX_LOG_BYTES {
             break;
         }
-        if let Ok(content) = std::fs::read_to_string(path) {
+        let remaining = (MAX_LOG_BYTES - total) as usize;
+        if let Ok(content) = read_file_tail(path, remaining) {
             total += content.len() as u64;
             chunks.push(content);
         }
@@ -91,6 +96,19 @@ pub fn read_recent_logs() -> Result<String, String> {
     // chunks is newest-first; reverse back to chronological order for reading.
     chunks.reverse();
     Ok(chunks.join(""))
+}
+
+#[cfg(target_os = "macos")]
+fn read_file_tail(path: &std::path::Path, max_bytes: usize) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > max_bytes as u64 {
+        file.seek(SeekFrom::End(-(max_bytes as i64)))?;
+    }
+    let mut buf = Vec::with_capacity(len.min(max_bytes as u64) as usize);
+    file.take(max_bytes as u64).read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
 }
 
 /// Reveals the logs directory in Finder so the user can attach the full files
@@ -108,7 +126,7 @@ pub fn open_log_dir() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .join("logs");
     std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
-    std::process::Command::new("open")
+    std::process::Command::new("/usr/bin/open")
         .arg(&log_dir)
         .spawn()
         .map_err(|e| e.to_string())?;

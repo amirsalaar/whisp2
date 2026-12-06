@@ -14,6 +14,7 @@ public let whispStopDarwinNotification = "com.whisp2.app.stop"
 public func whispStopKey(_ sessionId: String) -> String { "whisp.stop.\(sessionId)" }
 
 public func whispPostStopNotification(sessionId: String) {
+    guard UUID(uuidString: sessionId) != nil else { return }
     UserDefaults(suiteName: whispAppGroupSuite)?
         .set(true, forKey: whispStopKey(sessionId))
     let center = CFNotificationCenterGetDarwinNotifyCenter()
@@ -27,6 +28,8 @@ public func whispPostStopNotification(sessionId: String) {
 @available(iOS 17.0, *)
 public struct WhispStopIntent: AppIntent {
     public static var title: LocalizedStringResource = "Stop Whisp Recording"
+    // Internal Live Activity button action — keep out of Shortcuts/Spotlight discovery.
+    public static var isDiscoverable: Bool = false
     // Runs in the LiveActivity extension process — must not foreground host app.
     public static var openAppWhenRun: Bool = false
 

@@ -114,6 +114,9 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {
 
 pub async fn delete_all(pool: &SqlitePool) -> Result<()> {
     sqlx::query("DELETE FROM history").execute(pool).await?;
+    // Reclaim and zero out freelist pages so deleted transcript bytes do not
+    // linger in raw history.db files after a wipe.
+    sqlx::query("VACUUM").execute(pool).await?;
     Ok(())
 }
 

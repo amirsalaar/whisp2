@@ -380,7 +380,7 @@ pub fn spawn_tasks(
                                         Ok(wav) => {
                                             match manager::transcribe(&config, wav, whisper_ctx, parakeet_ctx).await {
                                                 Ok(text) => {
-                                                    tracing::info!("transcribed: {}", text);
+                                                    tracing::info!("transcribed {} chars", text.chars().count());
                                                     let text = crate::correction::dictionary::apply(text);
                                                     if config.save_history {
                                                         let provider_name = format!("{:?}", config.provider);
@@ -719,7 +719,7 @@ async fn spawn_mobile_audio_task(
                                     Ok(wav) => {
                                         match manager::transcribe(&config, wav, whisper_ctx).await {
                                             Ok(text) => {
-                                                tracing::info!("mobile transcribed: {}", text);
+                                                tracing::info!("mobile transcribed {} chars", text.chars().count());
                                                 let text = crate::correction::dictionary::apply(text);
                                                 if config.save_history {
                                                     let provider_name = format!("{:?}", config.provider);
@@ -770,9 +770,6 @@ async fn spawn_mobile_audio_task(
     }
 }
 
-/// App entry point called by both `main.rs` (desktop) and the iOS/Android mobile_entry_point.
-/// All Tauri builder setup lives here so the iOS linker can find the required runtime symbols.
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Daily log files older than this are deleted on startup so the logs directory
 /// never grows without bound. 30 days is plenty of history for a bug report.
 const LOG_RETENTION_DAYS: u64 = 30;
@@ -818,8 +815,13 @@ fn prune_old_logs(log_dir: &std::path::Path, retention_days: u64) {
 fn init_logging() {
     use tracing_subscriber::{fmt, prelude::*, EnvFilter};
 
+    let default_filter = if cfg!(debug_assertions) {
+        "info,whisp_rs_lib=debug"
+    } else {
+        "info"
+    };
     let filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new("info,whisp_rs_lib=debug"));
+        .unwrap_or_else(|_| EnvFilter::new(default_filter));
 
     let registry = tracing_subscriber::registry()
         .with(filter)
@@ -828,6 +830,11 @@ fn init_logging() {
     if let Ok(dir) = config::persistence::app_support_dir() {
         let log_dir = dir.join("logs");
         if std::fs::create_dir_all(&log_dir).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&log_dir, std::fs::Permissions::from_mode(0o700));
+            }
             prune_old_logs(&log_dir, LOG_RETENTION_DAYS);
             let appender = tracing_appender::rolling::daily(&log_dir, "whisp.log");
             // Non-blocking writer needs its guard kept alive for the process
@@ -844,6 +851,9 @@ fn init_logging() {
     let _ = registry.try_init();
 }
 
+/// App entry point called by both `main.rs` (desktop) and the iOS/Android mobile_entry_point.
+/// All Tauri builder setup lives here so the iOS linker can find the required runtime symbols.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use std::sync::atomic::AtomicBool;
     use sqlx::sqlite::SqliteConnectOptions;

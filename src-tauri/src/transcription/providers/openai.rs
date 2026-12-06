@@ -1,6 +1,15 @@
+use std::time::Duration;
+
 use anyhow::{Context, Result};
 use reqwest::{multipart, Client};
 use serde::Deserialize;
+
+use crate::config::validation::{
+    sanitize_error_body, validate_cloud_api_url, validate_language,
+};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Deserialize)]
 struct WhisperResponse {
@@ -29,8 +38,15 @@ impl OpenAIProvider {
         api_url: String,
         model: String,
     ) -> Self {
+        let client = Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .timeout(REQUEST_TIMEOUT)
+            // Never automatically forward Authorization: Bearer headers across redirects.
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap_or_else(|_| Client::new());
         Self {
-            client: Client::new(),
+            client,
             api_key,
             api_url,
             model,
@@ -39,6 +55,9 @@ impl OpenAIProvider {
     }
 
     pub async fn transcribe(&self, wav_bytes: Vec<u8>, language: Option<&str>) -> Result<String> {
+        let validated_url = validate_cloud_api_url(&self.api_url)?;
+        let validated_lang = validate_language(language)?;
+
         let file_part = multipart::Part::bytes(wav_bytes)
             .file_name("audio.wav")
             .mime_str("audio/wav")?;
@@ -47,13 +66,13 @@ impl OpenAIProvider {
             .part("file", file_part)
             .text("model", self.model.clone());
 
-        if let Some(lang) = language {
+        if let Some(lang) = validated_lang {
             form = form.text("language", lang.to_string());
         }
 
         let response = self
             .client
-            .post(&self.api_url)
+            .post(validated_url)
             .bearer_auth(&self.api_key)
             .multipart(form)
             .send()
@@ -67,7 +86,7 @@ impl OpenAIProvider {
                 "{} transcription API error {}: {}",
                 self.label,
                 status,
-                body
+                sanitize_error_body(&body)
             ));
         }
 

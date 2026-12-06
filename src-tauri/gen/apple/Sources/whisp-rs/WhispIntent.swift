@@ -34,6 +34,8 @@ private struct ProviderConfig {
     let provider: String
     let localModelPath: String?
     let language: String?
+    let saveHistory: Bool
+    let maxHistoryEntries: Int?
 }
 
 // Parsed-but-keyless snapshot of config.json. Cached across AppIntent
@@ -47,6 +49,8 @@ private struct ConfigSnapshot {
     let groqModel: String
     let localModelPath: String?
     let language: String?
+    let saveHistory: Bool
+    let maxHistoryEntries: Int?
 }
 
 private final class ConfigCache {
@@ -74,14 +78,23 @@ private final class ConfigCache {
             return nil
         }
 
+        let maxHistory: Int?
+        if let raw = json["max_history_entries"] {
+            maxHistory = (raw is NSNull) ? nil : (raw as? Int)
+        } else {
+            maxHistory = 500
+        }
+
         let snap = ConfigSnapshot(
-            provider:       json["provider"] as? String ?? "open_a_i",
-            openaiURL:      json["openai_api_url"] as? String ?? "https://api.openai.com/v1/audio/transcriptions",
-            openaiModel:    json["openai_model"] as? String ?? "whisper-1",
-            groqURL:        json["groq_api_url"] as? String ?? "https://api.groq.com/openai/v1/audio/transcriptions",
-            groqModel:      json["groq_model"] as? String ?? "whisper-large-v3-turbo",
-            localModelPath: json["local_whisper_model_path"] as? String,
-            language:       json["language"] as? String
+            provider:          json["provider"] as? String ?? "open_a_i",
+            openaiURL:         json["openai_api_url"] as? String ?? "https://api.openai.com/v1/audio/transcriptions",
+            openaiModel:       json["openai_model"] as? String ?? "whisper-1",
+            groqURL:           json["groq_api_url"] as? String ?? "https://api.groq.com/openai/v1/audio/transcriptions",
+            groqModel:         json["groq_model"] as? String ?? "whisper-large-v3-turbo",
+            localModelPath:    json["local_whisper_model_path"] as? String,
+            language:          json["language"] as? String,
+            saveHistory:       json["save_history"] as? Bool ?? true,
+            maxHistoryEntries: maxHistory
         )
         cached = snap
         cachedMtime = mtime
@@ -115,9 +128,9 @@ struct WhispRecordIntent: AppIntent {
         }
 
         let recorder = WhispRecorder()
-        let (text, provider): (String, String)
+        let result: (text: String, provider: String, saveHistory: Bool, maxHistoryEntries: Int?)
         do {
-            (text, provider) = try await recorder.recordAndTranscribe()
+            result = try await recorder.recordAndTranscribe()
         } catch {
             // Backstop: if anything threw past the recorder's own defer chain,
             // make absolutely sure the static session slot is cleared so the
@@ -126,6 +139,7 @@ struct WhispRecordIntent: AppIntent {
             WhispLogger.error("WhispIntent", "recordAndTranscribe failed", error)
             throw error
         }
+        let text = applyDictionarySubstitutions(result.text)
         WhispLogger.log("WhispIntent", "transcription complete: \(text.count) chars")
 
         // Haptic + sound work in any app state — these don't gate on .active.
@@ -134,8 +148,10 @@ struct WhispRecordIntent: AppIntent {
             AudioServicesPlaySystemSound(1054) // brief "tock" — same family as ApplePay confirm
         }
 
-        // Save to history.db so it appears in the app's History tab.
-        saveToHistory(text: text, provider: provider)
+        // Respect save_history opt-out and max_history_entries retention cap.
+        if result.saveHistory {
+            saveToHistory(text: text, provider: result.provider, maxEntries: result.maxHistoryEntries)
+        }
 
         return .result(value: text)
     }
@@ -194,7 +210,7 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
     // synchronization across processes is too slow).
     private let stopRequested = AtomicFlag()
 
-    func recordAndTranscribe() async throws -> (text: String, provider: String) {
+    func recordAndTranscribe() async throws -> (text: String, provider: String, saveHistory: Bool, maxHistoryEntries: Int?) {
         let activity: Any?
         let sessionId: String
         if #available(iOS 17.0, *) {
@@ -236,7 +252,7 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
             if #available(iOS 17.0, *) {
                 await Self.endActivity(activity, phase: .error,
                                        preview: "",
-                                       errorMessage: error.localizedDescription)
+                                       errorMessage: "Recording failed")
             }
             throw error
         }
@@ -260,7 +276,7 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
             if #available(iOS 17.0, *) {
                 await Self.endActivity(activity, phase: .error,
                                        preview: "",
-                                       errorMessage: error.localizedDescription)
+                                       errorMessage: "Transcription failed")
             }
             throw error
         }
@@ -434,18 +450,36 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
         resumeOnce(throwing: error ?? WhispError.recordingFailed)
     }
 
-    private func transcribe(audioURL: URL) async throws -> (text: String, provider: String) {
+    private static func validatedCloudEndpoint(_ raw: String) throws -> URL {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              let host = url.host?.lowercased(),
+              url.user == nil,
+              url.password == nil else {
+            throw WhispError.apiFailed("Invalid API URL")
+        }
+        if host == "metadata.google.internal" || host == "metadata.goog" || host == "169.254.169.254" || host.hasPrefix("169.254.") {
+            throw WhispError.apiFailed("Refusing link-local or metadata API host")
+        }
+        let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        guard scheme == "https" || (scheme == "http" && isLoopback) else {
+            throw WhispError.apiFailed("Remote API URLs must use HTTPS")
+        }
+        return url
+    }
+
+    private func transcribe(audioURL: URL) async throws -> (text: String, provider: String, saveHistory: Bool, maxHistoryEntries: Int?) {
         let cfg = try readProviderConfig()
         WhispLogger.log("WhispIntent",
-            "transcribe: provider=\(cfg.provider) baseURL=\(cfg.baseURL) model=\(cfg.model)")
+            "transcribe: provider=\(cfg.provider) model=\(cfg.model)")
 
         if cfg.provider == "local_whisper", let modelPath = cfg.localModelPath {
-            return try runLocalWhisper(wavURL: audioURL, modelPath: modelPath, language: cfg.language)
+            let local = try runLocalWhisper(wavURL: audioURL, modelPath: modelPath, language: cfg.language)
+            return (text: local.text, provider: local.provider, saveHistory: cfg.saveHistory, maxHistoryEntries: cfg.maxHistoryEntries)
         }
 
-        guard let endpointURL = URL(string: cfg.baseURL) else {
-            throw WhispError.apiFailed("Invalid API URL: \(cfg.baseURL)")
-        }
+        let endpointURL = try Self.validatedCloudEndpoint(cfg.baseURL)
 
         let audioData = try Data(contentsOf: audioURL)
         NSLog("[WhispIntent] audio file size: %d bytes", audioData.count)
@@ -464,7 +498,7 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
         body.appendFinalBoundary(boundary: boundary)
         request.httpBody = body
 
-        NSLog("[WhispIntent] sending request to %@", cfg.baseURL)
+        NSLog("[WhispIntent] sending request to host %@", endpointURL.host ?? "unknown")
 
         let bgTaskId = await UIApplication.shared.beginBackgroundTask(withName: "WhispTranscribeUpload")
         defer {
@@ -477,7 +511,9 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
         sessionConfig.waitsForConnectivity = true
         sessionConfig.timeoutIntervalForRequest = 60
         sessionConfig.timeoutIntervalForResource = 120
-        let session = URLSession(configuration: sessionConfig)
+        // Block HTTP redirects so Authorization: Bearer is never forwarded to another origin.
+        let redirectBlocker = NoRedirectSessionDelegate()
+        let session = URLSession(configuration: sessionConfig, delegate: redirectBlocker, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         let (data, response): (Data, URLResponse)
@@ -485,20 +521,21 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
             (data, response) = try await session.data(for: request)
         } catch {
             WhispLogger.error("WhispIntent", "URLSession error", error)
-            throw WhispError.apiFailed("Network error: \(error.localizedDescription)")
+            throw WhispError.apiFailed("Network error")
         }
         let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
         NSLog("[WhispIntent] response status: %d, data: %d bytes", statusCode, data.count)
 
         guard statusCode == 200 else {
-            let body = String(data: data, encoding: .utf8) ?? "(non-utf8)"
-            WhispLogger.error("WhispIntent", "HTTP \(statusCode): \(body)")
-            throw WhispError.apiFailed("HTTP \(statusCode): \(body)")
+            // Log only HTTP status code — never dump raw upstream response bodies
+            // into persistent App Group logs or Lock Screen surfaces.
+            WhispLogger.error("WhispIntent", "HTTP \(statusCode)")
+            throw WhispError.apiFailed("HTTP \(statusCode)")
         }
 
         let decoded = try JSONDecoder().decode(TranscriptionResponse.self, from: data)
         NSLog("[WhispIntent] decoded text: %d chars", decoded.text.count)
-        return (text: decoded.text, provider: cfg.provider)
+        return (text: decoded.text, provider: cfg.provider, saveHistory: cfg.saveHistory, maxHistoryEntries: cfg.maxHistoryEntries)
     }
 
     // Run on-device Whisper via the Rust FFI. Synchronous from Swift's POV
@@ -551,13 +588,15 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
             .appendingPathComponent("config.json")
 
         let snap = ConfigCache.shared.snapshot(at: configURL) ?? ConfigSnapshot(
-            provider:       "open_a_i",
-            openaiURL:      "https://api.openai.com/v1/audio/transcriptions",
-            openaiModel:    "whisper-1",
-            groqURL:        "https://api.groq.com/openai/v1/audio/transcriptions",
-            groqModel:      "whisper-large-v3-turbo",
-            localModelPath: nil,
-            language:       nil
+            provider:          "open_a_i",
+            openaiURL:         "https://api.openai.com/v1/audio/transcriptions",
+            openaiModel:       "whisper-1",
+            groqURL:           "https://api.groq.com/openai/v1/audio/transcriptions",
+            groqModel:         "whisper-large-v3-turbo",
+            localModelPath:    nil,
+            language:          nil,
+            saveHistory:       true,
+            maxHistoryEntries: 500
         )
         NSLog("[WhispIntent] using provider=%@", snap.provider)
 
@@ -565,7 +604,8 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
         case "groq":
             guard let key = readKeychainKey("groq_api_key") else { throw WhispError.noApiKey }
             return ProviderConfig(apiKey: key, baseURL: snap.groqURL, model: snap.groqModel,
-                                  provider: "groq", localModelPath: nil, language: snap.language)
+                                  provider: "groq", localModelPath: nil, language: snap.language,
+                                  saveHistory: snap.saveHistory, maxHistoryEntries: snap.maxHistoryEntries)
         case "gemini":
             // Gemini uses a different API shape (generateContent, not multipart)
             // and a different auth header (x-goog-api-key, not Bearer). The
@@ -578,36 +618,47 @@ private final class WhispRecorder: NSObject, AVAudioRecorderDelegate {
             guard let stored = snap.localModelPath, !stored.isEmpty else {
                 throw WhispError.localWhisperModelMissing
             }
-            // Config stores a filename ("ggml-tiny.bin") to survive iOS data
-            // container UUID rotation across Xcode reinstalls. Resolve to an
-            // absolute path under Documents/models for the existence check
-            // and so Rust's mmap call gets a usable path. Legacy absolute
-            // paths from older builds pass through unchanged.
-            let resolved = Self.resolveModelPath(stored)
-            guard FileManager.default.fileExists(atPath: resolved) else {
-                WhispLogger.error("WhispIntent", "local model not found at resolved path: \(resolved) (stored=\(stored))")
+            guard let resolved = Self.resolveModelPath(stored),
+                  FileManager.default.fileExists(atPath: resolved) else {
+                WhispLogger.error("WhispIntent", "local model missing or invalid path")
                 throw WhispError.localWhisperModelMissing
             }
             return ProviderConfig(apiKey: "", baseURL: "", model: "",
-                                  provider: "local_whisper", localModelPath: resolved,
-                                  language: snap.language)
+                                  provider: "local_whisper", localModelPath: stored.trimmingCharacters(in: .whitespacesAndNewlines),
+                                  language: snap.language,
+                                  saveHistory: snap.saveHistory, maxHistoryEntries: snap.maxHistoryEntries)
         default: // "open_a_i"
             guard let key = readKeychainKey("openai_api_key") else { throw WhispError.noApiKey }
             return ProviderConfig(apiKey: key, baseURL: snap.openaiURL, model: snap.openaiModel,
-                                  provider: "open_a_i", localModelPath: nil, language: snap.language)
+                                  provider: "open_a_i", localModelPath: nil, language: snap.language,
+                                  saveHistory: snap.saveHistory, maxHistoryEntries: snap.maxHistoryEntries)
         }
     }
 
-    // Mirror of Rust's commands::model_download::resolve_model_path.
-    // Absolute path → return as-is. Relative (filename) → resolve under
-    // Documents/models which is where the Rust download path writes.
-    static func resolveModelPath(_ stored: String) -> String {
-        if stored.hasPrefix("/") { return stored }
-        let docs = FileManager.default
+    // Mirror of Rust's hardened commands::model_download::resolve_model_path on iOS:
+    // Strictly confine local models to a single `.bin` filename under Documents/models.
+    static func resolveModelPath(_ stored: String) -> String? {
+        let trimmed = stored.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("/"),
+              !trimmed.contains("/"),
+              !trimmed.contains("\\"),
+              trimmed != ".",
+              trimmed != "..",
+              trimmed.hasSuffix(".bin") else {
+            return nil
+        }
+        guard let docs = FileManager.default
             .urls(for: .documentDirectory, in: .userDomainMask)
-            .first
-        guard let docs else { return stored }
-        return docs.appendingPathComponent("models").appendingPathComponent(stored).path
+            .first else {
+            return nil
+        }
+        let modelsDir = docs.appendingPathComponent("models", isDirectory: true).standardizedFileURL
+        let candidate = modelsDir.appendingPathComponent(trimmed).standardizedFileURL
+        guard candidate.path.hasPrefix(modelsDir.path + "/") else {
+            return nil
+        }
+        return candidate.path
     }
 
     private func readKeychainKey(_ account: String) -> String? {
@@ -715,6 +766,29 @@ private final class AtomicFlag {
     }
 }
 
+// Retained context for Darwin stop notifications so the callback can authenticate
+// the signal against our App Group UserDefaults session key without a lifetime race.
+private final class DarwinStopContext {
+    let sessionId: String
+    let flag: AtomicFlag
+    init(sessionId: String, flag: AtomicFlag) {
+        self.sessionId = sessionId
+        self.flag = flag
+    }
+}
+
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
 @available(iOS 16.0, *)
 extension WhispRecorder {
     static var appGroupDefaults: UserDefaults? {
@@ -743,19 +817,26 @@ extension WhispRecorder {
     }
 
     func installDarwinStopObserver(sessionId: String) -> UnsafeMutableRawPointer {
-        // We register the recorder's stopRequested flag as the observer's
-        // context. CFNotificationCenterAddObserver uses an Unmanaged opaque
-        // pointer; we keep the flag alive via the recorder's own lifetime.
-        let ctx = Unmanaged.passUnretained(stopRequested).toOpaque()
+        let box = DarwinStopContext(sessionId: sessionId, flag: stopRequested)
+        let ctx = Unmanaged.passRetained(box).toOpaque()
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterAddObserver(
             center,
             ctx,
             { _, ctx, _, _, _ in
                 guard let ctx else { return }
-                let flag = Unmanaged<AtomicFlag>.fromOpaque(ctx).takeUnretainedValue()
-                NSLog("[WhispIntent] darwin stop notification — setting flag")
-                flag.set()
+                let box = Unmanaged<DarwinStopContext>.fromOpaque(ctx).takeUnretainedValue()
+                // Authenticate the system-wide Darwin notification against our
+                // App Group session stop key so unrelated apps cannot abort
+                // active recordings.
+                let authorized = WhispRecorder.appGroupDefaults?
+                    .bool(forKey: WhispRecorder.stopKey(box.sessionId)) ?? false
+                guard authorized else {
+                    NSLog("[WhispIntent] ignoring unauthenticated darwin stop notification")
+                    return
+                }
+                NSLog("[WhispIntent] authenticated darwin stop notification — setting flag")
+                box.flag.set()
             },
             whispStopDarwinNotification as CFString,
             nil,
@@ -767,13 +848,63 @@ extension WhispRecorder {
     func removeDarwinStopObserver(_ ctx: UnsafeMutableRawPointer) {
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterRemoveEveryObserver(center, ctx)
+        Unmanaged<DarwinStopContext>.fromOpaque(ctx).release()
     }
 }
 
-// MARK: - History persistence
+// MARK: - Dictionary & History persistence
+
+private struct DictionaryEntry: Decodable {
+    let from: String
+    let to: String
+}
+
+private func isDictionaryWordChar(_ c: Character) -> Bool {
+    c.isLetter || c.isNumber || c == "_"
+}
+
+private func applyDictionarySubstitutions(_ text: String) -> String {
+    guard let dictURL = FileManager.default
+        .urls(for: .documentDirectory, in: .userDomainMask)
+        .first?
+        .appendingPathComponent("dictionary.json"),
+          let data = try? Data(contentsOf: dictURL),
+          let entries = try? JSONDecoder().decode([DictionaryEntry].self, from: data),
+          !entries.isEmpty else {
+        return text
+    }
+
+    var result = text
+    for entry in entries {
+        let needle = entry.from.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty else { continue }
+        var output = ""
+        var searchStart = result.startIndex
+        while let range = result.range(of: needle, options: .caseInsensitive, range: searchStart..<result.endIndex) {
+            let beforeOk = (range.lowerBound == result.startIndex)
+                || !isDictionaryWordChar(result[result.index(before: range.lowerBound)])
+            let afterOk = (range.upperBound == result.endIndex)
+                || !isDictionaryWordChar(result[range.upperBound])
+            if beforeOk && afterOk {
+                output.append(contentsOf: result[searchStart..<range.lowerBound])
+                output.append(entry.to)
+            } else {
+                output.append(contentsOf: result[searchStart..<range.upperBound])
+            }
+            searchStart = range.upperBound
+        }
+        output.append(contentsOf: result[searchStart..<result.endIndex])
+        result = output
+    }
+    return result
+}
+
+// SQLITE_TRANSIENT instructs SQLite to copy bound string buffers immediately,
+// preventing heap use-after-free on temporary Swift/NSString UTF-8 pointers.
+private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
 @available(iOS 16.0, *)
-private func saveToHistory(text: String, provider: String) {
+private func saveToHistory(text: String, provider: String, maxEntries: Int?) {
     guard let dbURL = FileManager.default
         .urls(for: .documentDirectory, in: .userDomainMask)
         .first?
@@ -812,17 +943,27 @@ private func saveToHistory(text: String, provider: String) {
     }
     defer { sqlite3_finalize(stmt) }
 
-    (id as NSString).utf8String.map { sqlite3_bind_text(stmt, 1, $0, -1, nil) }
-    (text as NSString).utf8String.map { sqlite3_bind_text(stmt, 2, $0, -1, nil) }
-    (provider as NSString).utf8String.map { sqlite3_bind_text(stmt, 3, $0, -1, nil) }
+    id.withCString { sqlite3_bind_text(stmt, 1, $0, -1, sqliteTransient) }
+    text.withCString { sqlite3_bind_text(stmt, 2, $0, -1, sqliteTransient) }
+    provider.withCString { sqlite3_bind_text(stmt, 3, $0, -1, sqliteTransient) }
     sqlite3_bind_int(stmt, 4, wordCount)
     sqlite3_bind_int(stmt, 5, charCount)
-    (now as NSString).utf8String.map { sqlite3_bind_text(stmt, 6, $0, -1, nil) }
+    now.withCString { sqlite3_bind_text(stmt, 6, $0, -1, sqliteTransient) }
 
     if sqlite3_step(stmt) == SQLITE_DONE {
         NSLog("[WhispIntent] history saved: %d chars", charCount)
     } else {
         NSLog("[WhispIntent] history step failed: %s", sqlite3_errmsg(db))
+    }
+
+    if let maxEntries, maxEntries >= 0 {
+        let pruneSql = "DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY created_at DESC LIMIT ?)"
+        var pruneStmt: OpaquePointer?
+        if sqlite3_prepare_v2(db, pruneSql, -1, &pruneStmt, nil) == SQLITE_OK {
+            defer { sqlite3_finalize(pruneStmt) }
+            sqlite3_bind_int64(pruneStmt, 1, Int64(maxEntries))
+            _ = sqlite3_step(pruneStmt)
+        }
     }
 }
 
