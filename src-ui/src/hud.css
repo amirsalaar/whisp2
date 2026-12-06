@@ -25,6 +25,7 @@
   bottom: 8px;
   left: 50%;
   transform: translateX(-50%);
+  transform-origin: center bottom;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -41,12 +42,10 @@
   user-select: none;
   -webkit-user-select: none;
   transition:
-    width 200ms var(--ease-out),
-    height 200ms var(--ease-out),
-    border-radius 200ms var(--ease-out),
-    background-color 160ms ease,
-    border-color 160ms ease,
-    opacity 160ms ease;
+    transform 140ms var(--ease-out),
+    opacity 140ms var(--ease-out),
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 /* — collapsed-idle: geometry mirrored by COLLAPSED_PILL (44×5) in panel.rs — */
@@ -97,6 +96,7 @@
 
 .hud-pill.hidden {
   opacity: 0;
+  transform: translateX(-50%) scale(0.95);
   pointer-events: none;
 }
 
@@ -108,9 +108,13 @@
   align-items: center;
   justify-content: center;
   opacity: 1;
-  transition: opacity 150ms var(--ease-out);
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 140ms var(--ease-out),
+    transform 140ms var(--ease-out);
   @starting-style {
     opacity: 0;
+    transform: translateY(2px) scale(0.96);
   }
 }
 
@@ -163,9 +167,9 @@
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    color 130ms ease,
-    background-color 130ms ease,
-    transform 130ms var(--ease-out);
+    color 140ms ease,
+    background-color 140ms ease,
+    transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -176,7 +180,7 @@
 }
 
 .hud-ghost-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.95);
 }
 
 .hud-stop-btn {
@@ -192,8 +196,8 @@
   cursor: pointer;
   flex-shrink: 0;
   transition:
-    background-color 130ms ease,
-    transform 130ms var(--ease-out);
+    background-color 140ms ease,
+    transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -203,7 +207,7 @@
 }
 
 .hud-stop-btn:active {
-  transform: scale(0.9);
+  transform: scale(0.95);
 }
 
 .hud-stop-dot {
@@ -254,9 +258,23 @@
 /* ─── Accessibility ────────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
-  .hud-pill,
+  .hud-pill {
+    transition:
+      opacity 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease;
+  }
+
+  .hud-pill.hidden {
+    transform: translateX(-50%);
+  }
+
   .hud-slot {
     transition: opacity 140ms ease;
+    @starting-style {
+      opacity: 0;
+      transform: none;
+    }
   }
 
   .hud-ghost-btn:active,

@@ -138,7 +138,27 @@ function GlobeIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-/** Dual-layer Hann-windowed Whisper sine wave (ProMotion delta-time safe) */
+function buildWavePath(
+  width: number,
+  height: number,
+  amp: number,
+  phase: number,
+  freq: number,
+): string {
+  const steps = 32;
+  const midY = height / 2;
+  const pts: string[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const x = t * width;
+    const env = Math.sin(t * Math.PI);
+    const y = midY + Math.sin(t * Math.PI * freq + phase) * amp * env;
+    pts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
+  }
+  return pts.join(" ");
+}
+
+/** Dual-layer Hann-windowed Whisper sine wave (direct SVG ref mutation, zero React re-renders/frame) */
 function LivingWave({
   width = 220,
   height = 48,
@@ -148,39 +168,72 @@ function LivingWave({
   height?: number;
   active?: boolean;
 }) {
-  const [phase, setPhase] = useState(0);
+  const primaryRef = useRef<SVGPathElement | null>(null);
+  const secondaryRef = useRef<SVGPathElement | null>(null);
+  const phaseRef = useRef(0);
+  const activeRef = useRef(active);
 
   useEffect(() => {
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced) return;
-    let raf = 0;
-    let last = performance.now();
-    const tick = (now: number) => {
-      setPhase((p) => p + ((now - last) / 1000) * (active ? 7.8 : 3.4));
-      last = now;
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    activeRef.current = active;
   }, [active]);
 
-  const buildPath = (amp: number, ph: number, freq: number) => {
-    const steps = 32;
-    const midY = height / 2;
-    const pts: string[] = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const x = t * width;
-      const env = Math.sin(t * Math.PI);
-      const y = midY + Math.sin(t * Math.PI * freq + ph) * amp * env;
-      pts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)} ${y.toFixed(1)}`);
-    }
-    return pts.join(" ");
-  };
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let raf = 0;
+    let last = performance.now();
 
-  const dynamicAmp = active
-    ? height * 0.34 * (0.65 + 0.35 * Math.sin(phase * 1.3))
-    : height * 0.22;
+    const paint = () => {
+      const ph = phaseRef.current;
+      const isLive = activeRef.current;
+      const amp = isLive
+        ? height * 0.34 * (0.65 + 0.35 * Math.sin(ph * 1.3))
+        : height * 0.22;
+      secondaryRef.current?.setAttribute(
+        "d",
+        buildWavePath(width, height, amp * 0.65, -ph * 0.7 + 1.2, 3.0),
+      );
+      primaryRef.current?.setAttribute(
+        "d",
+        buildWavePath(width, height, amp, ph, 4.0),
+      );
+    };
+
+    const tick = (now: number) => {
+      if (mq.matches) {
+        raf = 0;
+        return;
+      }
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      phaseRef.current += dt * (activeRef.current ? 7.8 : 3.4);
+      paint();
+      raf = requestAnimationFrame(tick);
+    };
+
+    const sync = () => {
+      paint();
+      if (mq.matches) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        return;
+      }
+      if (!raf) {
+        last = performance.now();
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    sync();
+    mq.addEventListener("change", sync);
+    return () => {
+      mq.removeEventListener("change", sync);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [width, height]);
+
+  const initialAmp = active ? height * 0.28 : height * 0.22;
 
   return (
     <svg
@@ -191,13 +244,15 @@ function LivingWave({
       aria-hidden="true"
     >
       <path
-        d={buildPath(dynamicAmp * 0.65, -phase * 0.7 + 1.2, 3.0)}
+        ref={secondaryRef}
+        d={buildWavePath(width, height, initialAmp * 0.65, 1.2, 3.0)}
         stroke="rgba(232, 169, 40, 0.34)"
         strokeWidth="1.5"
         strokeLinecap="round"
       />
       <path
-        d={buildPath(dynamicAmp, phase, 4.0)}
+        ref={primaryRef}
+        d={buildWavePath(width, height, initialAmp, 0, 4.0)}
         stroke="#f0bc4c"
         strokeWidth="2"
         strokeLinecap="round"
@@ -771,10 +826,22 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
               <button
                 type="button"
                 className={`ob-try-pill ob-in-3${practicing ? " is-live" : ""}`}
-                onPointerDown={() => setPracticing(true)}
-                onPointerUp={() => setPracticing(false)}
-                onPointerLeave={() => setPracticing(false)}
-                onPointerCancel={() => setPracticing(false)}
+                onPointerDown={(e) => {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  setPracticing(true);
+                }}
+                onPointerUp={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  setPracticing(false);
+                }}
+                onPointerCancel={(e) => {
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  setPracticing(false);
+                }}
               >
                 <LivingWave width={132} height={28} active={practicing} />
                 <span className="ob-try-label">

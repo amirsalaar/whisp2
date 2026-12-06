@@ -99,27 +99,34 @@
   justify-content: center;
 }
 
-/* Non-uniform first-run delight stagger (rare/first-time tier) */
+/* Non-uniform first-run delight stagger (sub-300ms GPU-only) */
 .ob-in-1 {
-  animation: obRise 260ms var(--ease-out) 0ms both;
+  animation: obRise 220ms var(--ease-out) 0ms both;
 }
 .ob-in-2 {
-  animation: obRise 280ms var(--ease-out) 45ms both;
+  animation: obRise 240ms var(--ease-out) 40ms both;
 }
 .ob-in-3 {
-  animation: obRise 300ms var(--ease-out) 85ms both;
+  animation: obRise 250ms var(--ease-out) 75ms both;
 }
 
 @keyframes obRise {
   from {
     opacity: 0;
-    transform: translateY(10px);
-    filter: blur(2px);
+    transform: translateY(8px);
   }
   to {
     opacity: 1;
     transform: translateY(0);
-    filter: blur(0);
+  }
+}
+
+@keyframes obFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 
@@ -462,6 +469,9 @@
 
 .ob-keycap:active {
   transform: translateY(2px) scale(0.98);
+  box-shadow:
+    0 0.5px 0 rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 248, 236, 0.1);
 }
 
 .ob-keycap[data-checked] {
@@ -469,6 +479,12 @@
   color: #f0bc4c;
   box-shadow:
     0 2.5px 0 var(--studio-amber),
+    inset 0 1px 0 rgba(255, 248, 236, 0.14);
+}
+
+.ob-keycap[data-checked]:active {
+  box-shadow:
+    0 0.5px 0 var(--studio-amber),
     inset 0 1px 0 rgba(255, 248, 236, 0.14);
 }
 
@@ -547,6 +563,12 @@
     border-color 150ms ease,
     transform 140ms var(--ease-out),
     color 150ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ob-try-pill:hover:not(.is-live) {
+    border-color: rgba(255, 248, 236, 0.28);
+  }
 }
 
 .ob-try-pill.is-live {
@@ -653,13 +675,19 @@
   cursor: pointer;
   padding: 6px 10px;
   border-radius: 8px;
-  transition: color 140ms ease;
+  transition:
+    color 140ms ease,
+    transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .ob-btn-ghost:hover {
     color: #f4f0e9;
   }
+}
+
+.ob-btn-ghost:active {
+  transform: scale(0.97);
 }
 
 .ob-btn-xs {
@@ -672,22 +700,31 @@
   .ob-in-1,
   .ob-in-2,
   .ob-in-3 {
-    animation: none;
+    animation: obFade 160ms ease both;
   }
 
-  .ob-progress-fill,
+  .ob-progress-fill {
+    transition: none;
+  }
+
   .ob-keycap,
   .ob-eng-card,
   .ob-btn-primary,
   .ob-btn-secondary,
+  .ob-btn-ghost,
   .ob-try-pill {
-    transition: opacity 140ms ease;
+    transition:
+      opacity 140ms ease,
+      color 140ms ease,
+      background-color 140ms ease,
+      border-color 140ms ease;
   }
 
   .ob-keycap:active,
   .ob-eng-card:active,
   .ob-btn-primary:active:not(:disabled),
   .ob-btn-secondary:active:not(:disabled),
+  .ob-btn-ghost:active,
   .ob-try-pill.is-live {
     transform: none;
   }

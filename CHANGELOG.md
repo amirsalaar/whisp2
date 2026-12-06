@@ -7,6 +7,19 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.9.2] - 2026-12-06
+
+### Fixed
+- **Snappier, GPU-only HUD and Onboarding motion.** Removed layout-property
+  width/height transitions on the floating HUD pill so hotkey activation snaps
+  immediately without `backdrop-filter` frame drops, added subtle anchored
+  scale/fade entrances and exits, moved Onboarding's live waveform off React
+  state updates to direct SVG ref mutations (eliminating 60–120fps React
+  re-renders), added pointer capture on the Done step's hold-to-test pill,
+  added tactile press feedback to ghost buttons and keycaps, and tightened
+  `prefers-reduced-motion` handling to pause live waveform rAF loops while
+  preserving gentle opacity and color transitions.
+
 ## [1.9.1] - 2026-12-06
 
 ### Changed

@@ -104,7 +104,7 @@ function paintWaveFrame(dtSec: number): void {
  * compositor completely idle for battery efficiency.
  */
 function tickWave(nowMs: number): void {
-  if (!activeWave) {
+  if (!activeWave || reducedMotion.matches) {
     rafHandle = null;
     lastFrameMs = null;
     return;
@@ -112,20 +112,13 @@ function tickWave(nowMs: number): void {
   const dtSec = lastFrameMs !== null ? Math.min(0.05, (nowMs - lastFrameMs) / 1000) : 0.016;
   lastFrameMs = nowMs;
   paintWaveFrame(dtSec);
-
-  // Under reduced motion in `processing`, one calm static paint is enough.
-  if (reducedMotion.matches && activeWave.mode === 'processing') {
-    rafHandle = null;
-    lastFrameMs = null;
-    return;
-  }
   rafHandle = requestAnimationFrame(tickWave);
 }
 
 function syncWaveLoop(): void {
   if (activeWave) {
     paintWaveFrame(0.016);
-    if (reducedMotion.matches && activeWave.mode === 'processing') {
+    if (reducedMotion.matches) {
       if (rafHandle !== null) {
         cancelAnimationFrame(rafHandle);
         rafHandle = null;
@@ -410,8 +403,16 @@ async function init(): Promise<void> {
     setState(parsed.state, parsed.label);
   }));
 
+  const onReducedMotionChange = () => syncWaveLoop();
+  reducedMotion.addEventListener('change', onReducedMotionChange);
+  unlisteners.push(() => reducedMotion.removeEventListener('change', onReducedMotionChange));
+
   unlisteners.push(await listen<number>('audio_level', (event) => {
     targetLevel = Math.min(Math.max(event.payload, 0), 1);
+    if (reducedMotion.matches && activeWave?.mode === 'recording') {
+      smoothLevel = targetLevel;
+      paintWaveFrame(0.016);
+    }
   }));
 
   const pending = await invoke<string | null>('hud_current_state');
