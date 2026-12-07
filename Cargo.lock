@@ -6555,7 +6555,7 @@ dependencies = [
 
 [[package]]
 name = "whisp-rs"
-version = "1.10.1"
+version = "1.10.2"
 dependencies = [
  "anyhow",
  "async-trait",
