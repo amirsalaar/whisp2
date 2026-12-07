@@ -2,13 +2,17 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Whisp2",
   "identifier": "com.whisp2.app",
-  "version": "1.10.2",
+  "version": "1.10.3",
   "app": {
     "windows": [
       {
         "label": "settings",
         "title": "Whisp2 Settings",
         "titleBarStyle": "Overlay",
+        "trafficLightPosition": {
+          "x": 21,
+          "y": 30
+        },
         "hiddenTitle": true,
         "transparent": true,
         "windowEffects": {

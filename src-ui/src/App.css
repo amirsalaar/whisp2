@@ -80,9 +80,9 @@ textarea:focus-visible,
     box-shadow var(--dur-med) var(--ease-out);
 }
 
-/* Clears native macOS Overlay traffic-light controls framed inside the floating sidebar */
+/* Clears native macOS Overlay traffic-light controls framed concentrically inside the floating sidebar */
 .sidebar-drag-headroom {
-  height: 36px;
+  height: 44px;
   flex-shrink: 0;
 }
 
@@ -291,7 +291,7 @@ textarea:focus-visible,
   left: 0;
   right: 0;
   z-index: var(--z-sticky);
-  height: 58px;
+  height: 56px;
   padding: 0 30px;
   display: flex;
   align-items: center;
@@ -351,7 +351,7 @@ textarea:focus-visible,
 .content {
   flex: 1;
   overflow-y: auto;
-  padding: 64px 30px 92px;
+  padding: 62px 30px 92px;
 }
 
 .content::-webkit-scrollbar {
