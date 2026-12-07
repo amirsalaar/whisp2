@@ -9,6 +9,10 @@
         "label": "settings",
         "title": "Whisp2 Settings",
         "titleBarStyle": "Overlay",
+        "trafficLightPosition": {
+          "x": 21,
+          "y": 30
+        },
         "hiddenTitle": true,
         "transparent": true,
         "windowEffects": {

@@ -57,7 +57,7 @@
 .ob-topbar {
   position: relative;
   z-index: 2;
-  height: 50px;
+  height: 52px;
   padding: 0 22px;
   display: grid;
   grid-template-columns: 1fr auto 1fr;
