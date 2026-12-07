@@ -31,7 +31,7 @@ Whisp is the same workflow, free, open-source, with your choice of cloud provide
 - **Press-and-hold or toggle** recording mode
 - **Multiple transcription providers** — OpenAI Whisper, Groq, Gemini, or fully on-device via local Whisper (GGML)
 - **Direct text injection** via CGEvent Unicode posting — works in any app, including terminals
-- **Floating HUD** shows recording state without interrupting focus
+- **Magnetic Edge Orb HUD** docks flush to any screen sidewall or corner with a radial voice halo and click-to-record controls — drag or flick to snap anywhere without blocking your work
 - **Dictionary** — define word substitutions applied after every transcription
 - **History** — searchable log of past transcriptions with per-entry copy/delete
 - **Shareable logs** — Settings → Diagnostics lets you view, copy, or open the app logs for a bug report; logs are kept locally for 30 days, nothing is uploaded

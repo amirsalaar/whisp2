@@ -15,11 +15,14 @@ pub enum RecordingCommand {
     Cancel,
 }
 
-/// Events emitted by the CGEventTap callback.
+/// Events emitted by the CGEventTap callback or HUD UI controls.
 #[derive(Debug, Clone, PartialEq)]
 pub enum HotkeyEvent {
     KeyDown(Option<String>), // frontmost bundle ID at press time
     KeyUp,
+    HudStart(Option<String>), // click-to-record from the HUD Orb
+    HudStop,                  // Stop button / second click on the HUD Orb
+    HudCancel,                // Discard button on the HUD Orb
 }
 
 #[cfg(test)]
@@ -41,6 +44,9 @@ mod tests {
     #[test]
     fn test_hotkey_event_clone() {
         let e = HotkeyEvent::KeyDown(Some("com.apple.Safari".into()));
-        assert_eq!(e.clone(), HotkeyEvent::KeyDown(Some("com.apple.Safari".into())));
+        assert_eq!(
+            e.clone(),
+            HotkeyEvent::KeyDown(Some("com.apple.Safari".into()))
+        );
     }
 }

@@ -1,185 +1,308 @@
 @import "./tokens.css";
 
 /* ============================================================================
- * Whisp Floating Island — macOS 26 Liquid Glass Whisper Capsule
- * Persistent optical glass lens inside a transparent 340×88 WebviewWindow.
- * `.hud-pill.<state>` stays in lockstep with `HudState::as_str` in panel.rs.
+ * Whisp Edge-Docked Orb HUD — macOS 26 Liquid Glass
+ * Magnetic half-tucked bezel lens + concentric radial SVG voice rings + inward
+ * satellite controls inside a transparent 260×84 WebviewWindow.
+ * `.hud-orb.<state>` stays in lockstep with `HudState::as_str` in panel.rs.
  * ============================================================================ */
 
 :root {
   --pill-bg: linear-gradient(
     180deg,
-    rgba(36, 40, 48, 0.72) 0%,
-    rgba(16, 18, 22, 0.68) 100%
+    rgba(36, 40, 48, 0.78) 0%,
+    rgba(16, 18, 22, 0.74) 100%
   );
-  --pill-bg-collapsed: rgba(245, 247, 250, 0.28);
+  --orb-bg: radial-gradient(
+    120% 120% at 30% 22%,
+    rgba(56, 62, 74, 0.88) 0%,
+    rgba(16, 18, 23, 0.86) 100%
+  );
   --pill-border: rgba(255, 255, 255, 0.16);
+  --orb-border: rgba(255, 255, 255, 0.22);
   --pill-refraction:
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
     inset 0 -0.5px 0 rgba(255, 255, 255, 0.08);
+  --orb-refraction:
+    inset 0 1px 1px rgba(255, 255, 255, 0.34),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.4);
   --hud-text-primary: rgba(248, 250, 252, 0.96);
-  --hud-text-muted: rgba(226, 232, 240, 0.58);
+  --hud-text-muted: rgba(226, 232, 240, 0.6);
   --hud-amber: var(--studio-amber);
+  --hud-amber-hi: #ffd27a;
   --hud-danger: #f87171;
   --pill-shadow:
     0 12px 32px rgba(0, 0, 0, 0.36),
     0 2px 6px rgba(0, 0, 0, 0.22);
+  --orb-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.24);
 }
 
-/* Anchored to bottom-center of the 340×88 window so the pill grows upward
-   and leaves headroom above for its drop shadow. */
-.hud-pill {
+/* Vertically centered inside the 260×84 HUD window and pinned to the active
+   screen sidewall (`data-side="left" | "right"`). */
+.hud-orb {
   position: fixed;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  transform-origin: center bottom;
+  top: 50%;
+  transform: translateY(-50%);
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
   box-sizing: border-box;
-  border: 0.5px solid var(--pill-border);
-  border-radius: var(--radius-pill);
-  background: var(--pill-bg);
-  backdrop-filter: blur(18px) saturate(190%);
-  -webkit-backdrop-filter: blur(18px) saturate(190%);
-  box-shadow: var(--pill-shadow), var(--pill-refraction);
-  overflow: hidden;
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   user-select: none;
   -webkit-user-select: none;
   transition:
-    transform 140ms var(--ease-out),
-    opacity 140ms var(--ease-out),
-    background-color 140ms ease,
-    border-color 140ms ease;
+    opacity 150ms var(--ease-out),
+    transform 180ms var(--ease-out);
 }
 
-/* — collapsed-idle: geometry mirrored by COLLAPSED_PILL (44×5) in panel.rs — */
-.hud-pill.collapsed-idle {
-  width: 44px;
-  height: 5px;
-  background: var(--pill-bg-collapsed);
-  border-color: rgba(255, 255, 255, 0.22);
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.24),
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.4);
+.hud-orb[data-side="left"] {
+  left: 0;
+  flex-direction: row;
 }
 
-/* — expanded-idle: geometry mirrored by EXPANDED_PILL (260×62) in panel.rs — */
-.hud-pill.expanded-idle {
-  width: 260px;
-  height: 62px;
-  border-radius: 22px;
-  padding: 0 20px;
-  cursor: grab;
+.hud-orb[data-side="right"] {
+  right: 0;
+  flex-direction: row-reverse;
 }
 
-.hud-pill.expanded-idle:active,
-.hud-pill.recording-controls:active {
-  cursor: grabbing;
+/* Breathing room from the raw monitor edge when active so the 76px radial
+   voice halo renders completely unclipped inside the window. */
+.hud-orb[data-side="left"].recording-controls,
+.hud-orb[data-side="left"].processing {
+  transform: translate(10px, -50%);
 }
 
-/* — recording-controls: featherweight 36px slimline glass lens — */
-.hud-pill.recording-controls {
-  width: 194px;
-  height: 36px;
-  padding: 0 7px;
-  cursor: grab;
+.hud-orb[data-side="right"].recording-controls,
+.hud-orb[data-side="right"].processing {
+  transform: translate(-10px, -50%);
 }
 
-/* — processing — */
-.hud-pill.processing {
-  width: 168px;
-  height: 34px;
-  padding: 0 14px;
+.hud-orb[data-side="left"].expanded-idle,
+.hud-orb[data-side="left"].error {
+  transform: translate(4px, -50%);
 }
 
-/* — error — */
-.hud-pill.error {
-  width: 306px;
-  height: 38px;
-  padding: 0 14px;
-  border-color: rgba(248, 113, 113, 0.45);
+.hud-orb[data-side="right"].expanded-idle,
+.hud-orb[data-side="right"].error {
+  transform: translate(-4px, -50%);
 }
 
-.hud-pill.hidden {
+.hud-orb.hidden {
   opacity: 0;
-  transform: translateX(-50%) scale(0.95);
   pointer-events: none;
 }
 
-/* ─── Inner Content Slots ──────────────────────────────────────────────────── */
+/* ─── Circular Glass Lens & Half-Tucked Bezel Rest State ─────────────────── */
 
-.hud-slot {
-  width: 100%;
+.orb-stage {
+  position: relative;
+  width: 48px;
+  height: 48px;
   display: flex;
   align-items: center;
   justify-content: center;
-  opacity: 1;
-  transform: translateY(0) scale(1);
+  flex-shrink: 0;
+  transition: transform 190ms var(--ease-out);
+}
+
+/* Half-tucked into the sidewall bezel when resting (`collapsed-idle`), leaving
+   a calm 28×44 edge-peek jewel with the Whisp 5-bar icon visible. */
+.hud-orb[data-side="left"].collapsed-idle .orb-stage {
+  transform: translateX(-20px);
+}
+
+.hud-orb[data-side="right"].collapsed-idle .orb-stage {
+  transform: translateX(20px);
+}
+
+.orb-halo-svg {
+  position: absolute;
+  inset: -14px;
+  width: 76px;
+  height: 76px;
+  pointer-events: none;
+  overflow: visible;
+  opacity: 0;
+  transform: scale(0.94);
   transition:
-    opacity 140ms var(--ease-out),
-    transform 140ms var(--ease-out);
-  @starting-style {
-    opacity: 0;
-    transform: translateY(2px) scale(0.96);
-  }
+    opacity 170ms var(--ease-out),
+    transform 170ms var(--ease-out);
 }
 
-.hud-idle {
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  max-width: 100%;
+.hud-orb.recording-controls .orb-halo-svg,
+.hud-orb.processing .orb-halo-svg {
+  opacity: 1;
+  transform: scale(1);
 }
 
-.hud-title,
-.hud-subtitle,
-.hud-status {
-  letter-spacing: -0.015em;
-  white-space: nowrap;
-}
-
-.hud-title,
-.hud-subtitle {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.hud-title {
-  font-size: 13px;
-  font-weight: 550;
+.orb-lens {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0.5px solid var(--orb-border);
+  background: var(--orb-bg);
+  backdrop-filter: blur(18px) saturate(190%);
+  -webkit-backdrop-filter: blur(18px) saturate(190%);
+  box-shadow: var(--orb-shadow), var(--orb-refraction);
   color: var(--hud-text-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  transition:
+    transform 150ms var(--ease-out),
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    color 150ms ease;
 }
 
-.hud-subtitle {
-  font-size: 11.5px;
-  color: var(--hud-text-muted);
+.hud-orb[data-dragging="true"] .orb-lens {
+  cursor: grabbing;
 }
 
-/* ─── Slim Recording Ribbon & Ghost Controls ───────────────────────────────── */
-
-.hud-rec {
-  gap: 8px;
+.orb-lens:active {
+  transform: scale(0.95);
 }
 
-.hud-ribbon {
-  flex: 1;
-  height: 24px;
+.orb-lens:focus-visible {
+  outline: 2px solid var(--hud-amber);
+  outline-offset: 2px;
+}
+
+.hud-orb.recording-controls .orb-lens {
+  border-color: rgba(245, 174, 43, 0.55);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.46),
+    0 0 20px rgba(245, 174, 43, 0.24),
+    inset 0 1px 1px rgba(255, 210, 122, 0.42);
+  color: var(--hud-amber-hi);
+}
+
+.hud-orb.processing .orb-lens {
+  border-color: rgba(245, 174, 43, 0.36);
+}
+
+.hud-orb.error .orb-lens {
+  border-color: rgba(248, 113, 113, 0.65);
+  color: var(--hud-danger);
+}
+
+/* Whisp 5-bar signature mark (1:2:3:2:1 silhouette from whisp-icon.png) */
+.whisp-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.whisp-mark svg {
+  display: block;
   overflow: visible;
 }
 
-.hud-ghost-btn {
+.whisp-mark .bar {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: fill 150ms ease, opacity 150ms ease;
+}
+
+/* ─── Inward Liquid Glass Satellite Pill ─────────────────────────────────── */
+
+.orb-satellite {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 0.5px solid var(--pill-border);
+  background: var(--pill-bg);
+  backdrop-filter: blur(18px) saturate(190%);
+  -webkit-backdrop-filter: blur(18px) saturate(190%);
+  box-shadow: var(--pill-shadow), var(--pill-refraction);
+  max-width: 196px;
+  white-space: nowrap;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out),
+    border-color 150ms ease;
+  @starting-style {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+.hud-orb[data-side="left"] .orb-satellite {
+  transform-origin: left center;
+}
+
+.hud-orb[data-side="right"] .orb-satellite {
+  transform-origin: right center;
+}
+
+.hud-orb.error .orb-satellite {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.orb-sat-title {
+  font-size: 12px;
+  font-weight: 560;
+  letter-spacing: -0.015em;
+  color: var(--hud-text-primary);
+  padding-inline-start: 2px;
+}
+
+.orb-sat-sub {
+  font-size: 11px;
+  color: var(--hud-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-inline-end: 2px;
+}
+
+.orb-timer {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-amber-hi);
+  padding-inline: 3px 2px;
+}
+
+.orb-status {
+  font-size: 11.5px;
+  font-weight: 520;
+  letter-spacing: -0.01em;
+  color: var(--hud-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.orb-status-amber {
+  color: var(--hud-amber-hi);
+}
+
+.orb-status-err {
+  color: #fca5a5;
+}
+
+/* ─── Satellite Stop & Discard Controls ──────────────────────────────────── */
+
+.hud-ghost-btn,
+.hud-stop-btn {
+  position: relative;
   width: 22px;
   height: 22px;
   padding: 0;
   border-radius: 50%;
-  border: none;
-  background: transparent;
-  color: rgba(226, 232, 240, 0.58);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -191,9 +314,22 @@
     transform 140ms var(--ease-out);
 }
 
+.hud-ghost-btn::before,
+.hud-stop-btn::before {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
+
+.hud-ghost-btn {
+  border: none;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(226, 232, 240, 0.68);
+}
+
 @media (hover: hover) and (pointer: fine) {
   .hud-ghost-btn:hover {
-    background: rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.16);
     color: #ffffff;
   }
 }
@@ -203,20 +339,8 @@
 }
 
 .hud-stop-btn {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border-radius: 50%;
-  border: 1.5px solid rgba(248, 113, 113, 0.58);
+  border: 1.5px solid rgba(248, 113, 113, 0.6);
   background: rgba(248, 113, 113, 0.18);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition:
-    background-color 130ms ease,
-    transform 140ms var(--ease-out);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -236,66 +360,31 @@
   background: var(--hud-danger);
 }
 
-/* ─── Processing & Error ───────────────────────────────────────────────────── */
-
-.hud-proc {
-  gap: 8px;
-}
-
-.hud-mini-wave {
-  width: 30px;
-  height: 16px;
-  flex-shrink: 0;
-}
-
-.hud-status {
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(248, 250, 252, 0.9);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.hud-err {
-  gap: 8px;
-  justify-content: flex-start;
-}
-
-.hud-err-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--hud-danger);
-  flex-shrink: 0;
-}
-
-.hud-err-text {
-  color: rgba(248, 250, 252, 0.94);
-}
-
-/* ─── Accessibility ────────────────────────────────────────────────────────── */
+/* ─── Accessibility ──────────────────────────────────────────────────────── */
 
 @media (prefers-reduced-motion: reduce) {
-  .hud-pill {
+  .hud-orb,
+  .orb-stage,
+  .orb-halo-svg,
+  .orb-lens,
+  .orb-satellite,
+  .hud-ghost-btn,
+  .hud-stop-btn {
     transition:
       opacity 140ms ease,
       background-color 140ms ease,
-      border-color 140ms ease;
+      border-color 140ms ease,
+      color 140ms ease;
   }
 
-  .hud-pill.hidden {
-    transform: translateX(-50%);
-  }
-
-  .hud-slot {
-    transition: opacity 140ms ease;
+  .orb-satellite {
     @starting-style {
       opacity: 0;
       transform: none;
     }
   }
 
+  .orb-lens:active,
   .hud-ghost-btn:active,
   .hud-stop-btn:active {
     transform: none;
@@ -303,7 +392,8 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .hud-pill {
+  .orb-lens,
+  .orb-satellite {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: #14161b;

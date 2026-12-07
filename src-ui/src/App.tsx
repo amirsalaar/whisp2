@@ -2017,9 +2017,9 @@ export default function App() {
                     {!isIos && (
                       <div className="settings-row">
                         <div className="row-label">
-                          <span className="row-title">Floating Island</span>
+                          <span className="row-title">Edge Orb HUD</span>
                           <span className="row-desc">
-                            Live waveform and stop controls — drag it anywhere
+                            Magnetic edge &amp; corner lens with radial voice halo — drag to snap anywhere
                           </span>
                         </div>
                         <div className="row-control">

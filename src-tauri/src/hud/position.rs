@@ -1,11 +1,62 @@
-//! Where the floating island sits on screen.
+//! Where the edge-docked Orb HUD sits on screen.
 //!
 //! Pure geometry, deliberately free of AppKit so it can be unit-tested: the caller
-//! reads the screen metrics and passes them in. The interesting case is a *saved*
-//! position that is no longer reachable — e.g. the island was dragged onto an
-//! external display that has since been unplugged. Restoring that verbatim would
-//! strand the window offscreen with no way to recover but hand-editing config.json,
-//! so a saved position is always clamped back onto the visible area.
+//! reads the screen metrics and passes them in.
+//!
+//! Unlike the old bottom-center pill, the Orb is magnetic to the screen's **left and
+//! right sidewalls** and **all four corners**:
+//! - Every resolved or dropped position snaps `x` flush to either `frame.x` (left
+//!   wall) or `frame.x + frame.width - w` (right wall), and snaps `y` into the top
+//!   or bottom corner whenever the drop lands within [`CORNER_SNAP_ZONE`] of either
+//!   vertical extreme (or is flicked toward one).
+//! - Any position saved on a since-unplugged external monitor (or from the legacy
+//!   bottom-center config) is clamped onto a live display and snapped cleanly to its
+//!   nearest sidewall or corner.
+
+use serde::{Deserialize, Serialize};
+
+/// Which vertical sidewall the Orb is docked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockSide {
+    Left,
+    Right,
+}
+
+impl DockSide {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+        }
+    }
+}
+
+/// Optional corner anchor when the Orb is parked at the top or bottom of a sidewall.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DockCorner {
+    Top,
+    Bottom,
+}
+
+impl DockCorner {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+        }
+    }
+}
+
+/// Resolved snap target for the Orb window (Tauri top-left coordinates + wall metadata).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SnapPlacement {
+    pub x: f64,
+    pub y: f64,
+    pub side: DockSide,
+    pub corner: Option<DockCorner>,
+}
 
 /// A screen's usable area, in AppKit coordinates (origin bottom-left, y grows up).
 /// This is `NSScreen::visibleFrame` — it excludes the menu bar and the Dock.
@@ -17,68 +68,164 @@ pub struct VisibleFrame {
     pub height: f64,
 }
 
-/// Gap between the island's bottom edge and the top of the Dock, in the default
-/// bottom-center placement.
-const BOTTOM_MARGIN: f64 = 12.0;
+/// Vertical proximity threshold (in logical points from the top or bottom of
+/// `visibleFrame`) within which a dropped Orb snaps cleanly into the screen corner.
+pub const CORNER_SNAP_ZONE: f64 = 84.0;
 
-/// Resolves the island's top-left position in **Tauri** coordinates (origin
-/// top-left, y grows down) from an optional saved position.
+/// Lookahead horizon (seconds) applied to release velocity when deciding which wall
+/// or corner a quick flick is aimed at.
+const FLICK_PROJECTION_SEC: f64 = 0.14;
+
+/// Default normalized vertical placement along the right sidewall (`0.0` = top,
+/// `1.0` = bottom) when no saved position exists. Slightly above vertical center so
+/// it sits comfortably in peripheral vision without competing with full-height docks.
+const DEFAULT_WALL_Y_RATIO: f64 = 0.42;
+
+/// Picks the display from `frames` whose visible rect is closest to `(x, y)` (using
+/// the window's center point in Tauri coordinates). Falls back to the first entry.
+pub fn nearest_frame(
+    frames: &[VisibleFrame],
+    window_tl: (f64, f64),
+    screen_height: f64,
+    size: (f64, f64),
+) -> Option<VisibleFrame> {
+    let first = *frames.first()?;
+    if frames.len() == 1 {
+        return Some(first);
+    }
+    let cx = window_tl.0 + size.0 / 2.0;
+    let cy = window_tl.1 + size.1 / 2.0;
+
+    frames.iter().copied().min_by(|a, b| {
+        let da = squared_distance_to_tauri_frame((cx, cy), *a, screen_height);
+        let db = squared_distance_to_tauri_frame((cx, cy), *b, screen_height);
+        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+fn squared_distance_to_tauri_frame(
+    point: (f64, f64),
+    frame: VisibleFrame,
+    screen_height: f64,
+) -> f64 {
+    let min_x = frame.x;
+    let max_x = frame.x + frame.width;
+    let min_y = screen_height - (frame.y + frame.height);
+    let max_y = screen_height - frame.y;
+
+    let dx = if point.0 < min_x {
+        min_x - point.0
+    } else if point.0 > max_x {
+        point.0 - max_x
+    } else {
+        0.0
+    };
+    let dy = if point.1 < min_y {
+        min_y - point.1
+    } else if point.1 > max_y {
+        point.1 - max_y
+    } else {
+        0.0
+    };
+    dx * dx + dy * dy
+}
+
+/// Resolves the Orb window's placement in **Tauri** coordinates (origin top-left,
+/// y grows down) from an optional saved position, snapping flush to the nearest
+/// sidewall or corner.
 ///
-/// `screen_height` is the full physical screen height (`NSScreen::frame().height`),
-/// needed to flip between AppKit's bottom-left origin and Tauri's top-left origin.
-///
-/// With no saved position the island is centered horizontally and sits
-/// `BOTTOM_MARGIN` above the Dock. With a saved position, that position is clamped
-/// so the whole window stays inside the visible frame.
+/// With no saved position, defaults to the right sidewall at [`DEFAULT_WALL_Y_RATIO`].
+pub fn resolve_snap_placement(
+    saved: Option<(f64, f64)>,
+    frame: VisibleFrame,
+    screen_height: f64,
+    size: (f64, f64),
+) -> SnapPlacement {
+    match saved {
+        Some((x, y)) => snap_to_edge_or_corner((x, y), (0.0, 0.0), frame, screen_height, size),
+        None => {
+            let (w, h) = size;
+            let min_x = frame.x;
+            let max_x = (frame.x + frame.width - w).max(min_x);
+            let min_y = screen_height - (frame.y + frame.height);
+            let max_y = (screen_height - frame.y - h).max(min_y);
+            let y = min_y + DEFAULT_WALL_Y_RATIO * (max_y - min_y);
+            SnapPlacement {
+                x: max_x,
+                y,
+                side: DockSide::Right,
+                corner: None,
+            }
+        }
+    }
+}
+
+/// Convenience wrapper returning `(x, y)` in Tauri coordinates.
 pub fn resolve_position(
     saved: Option<(f64, f64)>,
     frame: VisibleFrame,
     screen_height: f64,
     size: (f64, f64),
 ) -> (f64, f64) {
+    let p = resolve_snap_placement(saved, frame, screen_height, size);
+    (p.x, p.y)
+}
+
+/// Snaps an arbitrary Tauri top-left window position `(x, y)` (plus optional release
+/// velocity `(vx, vy)` in logical points/sec) to the nearest sidewall or corner of
+/// `frame`.
+pub fn snap_to_edge_or_corner(
+    window_tl: (f64, f64),
+    velocity: (f64, f64),
+    frame: VisibleFrame,
+    screen_height: f64,
+    size: (f64, f64),
+) -> SnapPlacement {
     let (w, h) = size;
-    match saved {
-        Some((x, y)) => clamp_to_frame(x, y, frame, screen_height, w, h),
-        None => {
-            let x = frame.x + (frame.width - w) / 2.0;
-            // AppKit y of the window's bottom edge -> Tauri y of its top edge.
-            let appkit_bottom = frame.y + BOTTOM_MARGIN;
-            let y = screen_height - appkit_bottom - h;
-            (x, y)
-        }
+    let min_x = frame.x;
+    let max_x = (frame.x + frame.width - w).max(min_x);
+    let min_y = screen_height - (frame.y + frame.height);
+    let max_y = (screen_height - frame.y - h).max(min_y);
+
+    // Project center forward by release velocity so a deliberate flick across the
+    // screen throws the Orb to the opposite wall or into a corner.
+    let proj_cx = window_tl.0 + w / 2.0 + velocity.0 * FLICK_PROJECTION_SEC;
+    let proj_top = window_tl.1 + velocity.1 * FLICK_PROJECTION_SEC;
+
+    let frame_mid_x = frame.x + frame.width / 2.0;
+    let side = if proj_cx < frame_mid_x {
+        DockSide::Left
+    } else {
+        DockSide::Right
+    };
+    let snapped_x = match side {
+        DockSide::Left => min_x,
+        DockSide::Right => max_x,
+    };
+
+    // Only snap into corners when the screen has enough vertical span for distinct
+    // top/middle/bottom regions.
+    let vertical_span = max_y - min_y;
+    let corner_zone = CORNER_SNAP_ZONE.min(vertical_span / 3.0);
+
+    let (snapped_y, corner) = if vertical_span <= 1.0 || proj_top <= min_y + corner_zone {
+        (min_y, Some(DockCorner::Top))
+    } else if proj_top >= max_y - corner_zone {
+        (max_y, Some(DockCorner::Bottom))
+    } else {
+        let clamped_y = window_tl.1.min(max_y).max(min_y);
+        (clamped_y, None)
+    };
+
+    SnapPlacement {
+        x: snapped_x,
+        y: snapped_y,
+        side,
+        corner,
     }
 }
 
-/// Clamps a Tauri-coordinate top-left position so the entire `w`×`h` window stays
-/// within `frame`. Returns the default bottom-center position's axis when the
-/// visible area is somehow smaller than the window, so we never emit a position
-/// that puts the window's own origin outside the screen.
-fn clamp_to_frame(
-    x: f64,
-    y: f64,
-    frame: VisibleFrame,
-    screen_height: f64,
-    w: f64,
-    h: f64,
-) -> (f64, f64) {
-    // Horizontal bounds are the same in both coordinate systems.
-    let min_x = frame.x;
-    let max_x = frame.x + frame.width - w;
-
-    // Vertical: convert the frame's AppKit extent into Tauri's top-down space.
-    // The frame's top edge (AppKit maxY) is the smallest allowed Tauri y; its
-    // bottom edge (AppKit minY) is the largest, less the window height.
-    let min_y = screen_height - (frame.y + frame.height);
-    let max_y = screen_height - frame.y - h;
-
-    // `max` before `min` so that when the window is larger than the visible area
-    // (max_* < min_*) we pin to the top-left of the frame rather than past it.
-    let cx = x.min(max_x).max(min_x);
-    let cy = y.min(max_y).max(min_y);
-    (cx, cy)
-}
-
-/// Padded hit test backing the "cursor is over the island" affordance: is `point`
+/// Padded hit test backing the "cursor is over the Orb" affordance: is `point`
 /// inside `rect` grown by `padding` on every side? `rect` is `(x, y, width, height)`
 /// in whatever coordinate space `point` uses.
 pub fn is_within_padding(point: (f64, f64), rect: (f64, f64, f64, f64), padding: f64) -> bool {
@@ -87,31 +234,30 @@ pub fn is_within_padding(point: (f64, f64), rect: (f64, f64, f64, f64), padding:
     px >= x - padding && px <= x + w + padding && py >= y - padding && py <= y + h + padding
 }
 
-/// Gap between the pill's bottom edge and the window's, mirroring `bottom: 8px`
-/// on `.hud-pill` in `hud.css`.
-pub const PILL_BOTTOM_INSET: f64 = 8.0;
-
-/// The pill's own rect inside the island's window.
+/// The active Orb hit-target rect inside the HUD window, in AppKit coordinates
+/// `(x, bottom, width, height)`.
 ///
-/// The window is a fixed [`crate::hud::panel::HUD_SIZE`] rect while the pill inside
-/// it is much smaller and state-dependent — as little as 44x5 for the collapsed nub,
-/// inside a 340x88 window. Hit-testing the *window* therefore claims a hover from
-/// ~75pt above the nub, where there is nothing to see and nothing to hover; the
-/// island would expand with the cursor visibly nowhere near it.
+/// Mirrors the CSS layout in `hud.css`:
+/// - Vertically centered in the window (`top: 50%; transform: translateY(-50%)`).
+/// - Anchored flush against `side` (`left: 0` when `DockSide::Left`, `right: 0` when
+///   `DockSide::Right`), growing inward toward the center of the screen.
 ///
-/// Mirrors the CSS anchoring — `bottom: 8px; left: 50%; transform: translateX(-50%)`
-/// — so this must move in step with `.hud-pill` in `hud.css`.
-/// `window` is `(x, bottom, width, height)`; the returned rect shares its
-/// coordinate space and origin corner.
-pub fn pill_rect(window: (f64, f64, f64, f64), pill_size: (f64, f64)) -> (f64, f64, f64, f64) {
-    let (win_x, win_bottom, win_width, _) = window;
-    let (pill_width, pill_height) = pill_size;
-    (
-        win_x + (win_width - pill_width) / 2.0,
-        win_bottom + PILL_BOTTOM_INSET,
-        pill_width,
-        pill_height,
-    )
+/// Hit-testing only the drawn Orb/satellite footprint (rather than the full
+/// transparent `HUD_SIZE` window) keeps empty space beside the half-tucked idle lens
+/// from triggering phantom hover expansions.
+pub fn orb_rect(
+    window: (f64, f64, f64, f64),
+    side: DockSide,
+    target_size: (f64, f64),
+) -> (f64, f64, f64, f64) {
+    let (win_x, win_bottom, win_width, win_height) = window;
+    let (target_w, target_h) = target_size;
+    let x = match side {
+        DockSide::Left => win_x,
+        DockSide::Right => win_x + win_width - target_w,
+    };
+    let bottom = win_bottom + (win_height - target_h) / 2.0;
+    (x, bottom, target_w, target_h)
 }
 
 /// Converts a window's Tauri top-edge y (top-left origin, y grows down) into the
@@ -120,9 +266,7 @@ pub fn pill_rect(window: (f64, f64, f64, f64), pill_size: (f64, f64)) -> (f64, f
 ///
 /// `flip_height` must be the height Tauri itself flips against — the **primary**
 /// display's pixel height — not the height of whichever screen currently holds the
-/// key window. Getting this wrong offsets the island's hover zone by the difference
-/// between the two, which on a mixed-resolution multi-monitor setup means the
-/// island never expands on hover. See `hud::panel::tauri_flip_height`.
+/// key window. See `hud::panel::tauri_flip_height`.
 pub fn appkit_bottom_from_tauri_top(tauri_top: f64, window_height: f64, flip_height: f64) -> f64 {
     flip_height - tauri_top - window_height
 }
@@ -134,302 +278,224 @@ mod tests {
     /// A 1440x900 screen with a 25px menu bar and a 70px Dock.
     fn screen() -> (VisibleFrame, f64) {
         (
-            VisibleFrame { x: 0.0, y: 70.0, width: 1440.0, height: 805.0 },
+            VisibleFrame {
+                x: 0.0,
+                y: 70.0,
+                width: 1440.0,
+                height: 805.0,
+            },
             900.0,
         )
     }
 
-    const SIZE: (f64, f64) = (340.0, 88.0);
+    const SIZE: (f64, f64) = (260.0, 84.0);
+    /// Half-tucked collapsed Orb footprint (28×44 visible at bezel) and expanded
+    /// Orb + satellite footprint (188×50), mirroring `hud::panel`.
+    const COLLAPSED_ORB: (f64, f64) = (28.0, 44.0);
+    const EXPANDED_ORB: (f64, f64) = (188.0, 50.0);
+    const SLACK: f64 = 8.0;
 
     #[test]
-    fn defaults_to_bottom_center_above_the_dock() {
+    fn defaults_to_right_sidewall_above_the_dock() {
         let (frame, height) = screen();
-        let (x, y) = resolve_position(None, frame, height, SIZE);
-        // Centered: (1440 - 340) / 2
-        assert_eq!(x, 550.0);
-        // Bottom edge 12px above the Dock: 900 - (70 + 12) - 88
-        assert_eq!(y, 730.0);
-        // The window's bottom edge must clear the Dock.
-        assert!(y + SIZE.1 <= height - frame.y);
+        let p = resolve_snap_placement(None, frame, height, SIZE);
+        assert_eq!(p.side, DockSide::Right);
+        assert_eq!(p.corner, None);
+        assert_eq!(p.x, 1440.0 - SIZE.0);
+        // Must clear both the 25px menu bar and the 70px Dock.
+        assert!(p.y >= 25.0);
+        assert!(p.y + SIZE.1 <= height - frame.y);
     }
 
     #[test]
-    fn honors_a_saved_position_that_is_fully_on_screen() {
+    fn snaps_mid_screen_drops_to_nearest_left_or_right_sidewall() {
         let (frame, height) = screen();
-        let saved = Some((200.0, 300.0));
-        assert_eq!(resolve_position(saved, frame, height, SIZE), (200.0, 300.0));
+        let left_drop = snap_to_edge_or_corner((240.0, 340.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(left_drop.side, DockSide::Left);
+        assert_eq!(left_drop.corner, None);
+        assert_eq!(left_drop.x, 0.0);
+        assert_eq!(left_drop.y, 340.0);
+
+        let right_drop = snap_to_edge_or_corner((920.0, 410.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(right_drop.side, DockSide::Right);
+        assert_eq!(right_drop.corner, None);
+        assert_eq!(right_drop.x, 1440.0 - SIZE.0);
+        assert_eq!(right_drop.y, 410.0);
     }
 
     #[test]
-    fn clamps_a_position_past_the_right_edge() {
+    fn snaps_into_all_four_screen_corners() {
         let (frame, height) = screen();
-        // x=1400 would put 300px of a 340px-wide window offscreen.
-        let (x, _) = resolve_position(Some((1400.0, 300.0)), frame, height, SIZE);
-        assert_eq!(x, 1100.0); // 1440 - 340
-    }
+        let min_y = height - (frame.y + frame.height); // 25.0
+        let max_y = height - frame.y - SIZE.1; // 746.0
 
-    #[test]
-    fn clamps_a_position_below_the_dock() {
-        let (frame, height) = screen();
-        let (_, y) = resolve_position(Some((200.0, 880.0)), frame, height, SIZE);
-        // Largest Tauri y keeping the window above the Dock: 900 - 70 - 88
-        assert_eq!(y, 742.0);
-    }
+        let tl = snap_to_edge_or_corner((40.0, 55.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(
+            (tl.side, tl.corner, tl.x, tl.y),
+            (DockSide::Left, Some(DockCorner::Top), 0.0, min_y)
+        );
 
-    #[test]
-    fn clamps_a_position_above_the_menu_bar() {
-        let (frame, height) = screen();
-        let (_, y) = resolve_position(Some((200.0, -400.0)), frame, height, SIZE);
-        // Smallest Tauri y: below the menu bar => 900 - (70 + 805) = 25
-        assert_eq!(y, 25.0);
-    }
+        let tr = snap_to_edge_or_corner((1200.0, 60.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(
+            (tr.side, tr.corner, tr.x, tr.y),
+            (
+                DockSide::Right,
+                Some(DockCorner::Top),
+                1440.0 - SIZE.0,
+                min_y
+            )
+        );
 
-    #[test]
-    fn recovers_a_position_saved_on_a_disconnected_display() {
-        // The island was dragged far onto a second monitor to the right that is
-        // now gone. Without clamping the window would be invisible and the user
-        // would have no way to get it back.
-        let (frame, height) = screen();
-        let (x, y) = resolve_position(Some((3200.0, 1400.0)), frame, height, SIZE);
-        assert!(x >= frame.x && x + SIZE.0 <= frame.x + frame.width);
-        assert!(y >= height - (frame.y + frame.height));
-        assert!(y + SIZE.1 <= height - frame.y);
-    }
+        let bl = snap_to_edge_or_corner((30.0, 710.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(
+            (bl.side, bl.corner, bl.x, bl.y),
+            (DockSide::Left, Some(DockCorner::Bottom), 0.0, max_y)
+        );
 
-    #[test]
-    fn recovers_a_position_saved_on_a_display_to_the_left() {
-        // Negative x: a display that used to sit left of the built-in screen.
-        let (frame, height) = screen();
-        let (x, _) = resolve_position(Some((-1800.0, 300.0)), frame, height, SIZE);
-        assert_eq!(x, 0.0);
-    }
-
-    #[test]
-    fn never_returns_a_position_outside_the_visible_frame() {
-        let (frame, height) = screen();
-        let candidates = [
-            (0.0, 0.0), (-5000.0, -5000.0), (5000.0, 5000.0),
-            (550.0, 730.0), (1439.0, 899.0),
-        ];
-        for saved in candidates {
-            let (x, y) = resolve_position(Some(saved), frame, height, SIZE);
-            assert!(
-                x >= frame.x && x + SIZE.0 <= frame.x + frame.width,
-                "x {x} out of bounds for saved {saved:?}"
-            );
-            assert!(
-                y >= height - (frame.y + frame.height) && y + SIZE.1 <= height - frame.y,
-                "y {y} out of bounds for saved {saved:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_dragged_position_round_trips_through_save_and_relaunch() {
-        // The drag-and-remember loop the user actually sees: `hud_save_position`
-        // stores where the island was dropped, and the next launch feeds that back
-        // through `resolve_position`. Verified end-to-end against the running app
-        // (drag moved config.json's hud_position, and a relaunch reopened the window
-        // there); this pins the pure half so a future change to the clamping can't
-        // silently start nudging a perfectly valid position on every restart.
-        let (frame, height) = screen();
-        for dropped in [(300.0, 640.0), (0.0, 25.0), (1100.0, 742.0)] {
-            assert_eq!(
-                resolve_position(Some(dropped), frame, height, SIZE),
-                dropped,
-                "an on-screen dropped position must survive a relaunch verbatim"
-            );
-        }
-    }
-
-    #[test]
-    fn the_hover_zone_tracks_the_island_through_the_coordinate_flip() {
-        // The full round trip the proximity poll performs: place the island, read
-        // its Tauri top-left back, flip to AppKit, derive the pill, and hit-test the
-        // cursor. A cursor resting on the nub must register.
-        let (window, on_nub) = island_at_rest();
-        assert!(
-            is_within_padding(on_nub, pill_rect(window, NUB), SLACK),
-            "the cursor on the nub must count as hovered"
+        let br = snap_to_edge_or_corner((1150.0, 720.0), (0.0, 0.0), frame, height, SIZE);
+        assert_eq!(
+            (br.side, br.corner, br.x, br.y),
+            (
+                DockSide::Right,
+                Some(DockCorner::Bottom),
+                1440.0 - SIZE.0,
+                max_y
+            )
         );
     }
 
     #[test]
-    fn flipping_against_the_wrong_screen_height_moves_the_hover_zone_off_the_island() {
-        // Why `hud::panel::tauri_flip_height` must be the *primary* display's height
-        // and not `NSScreen::mainScreen`'s (which follows the key window): with a
-        // 900pt-high primary and a focused 1440pt-high secondary, flipping against
-        // the wrong one puts the hot zone 540pt away, so hovering the island would
-        // never expand it.
+    fn velocity_flick_throws_orb_across_centerline_and_into_corners() {
+        let (frame, height) = screen();
+        // Released slightly left of center (cx = 480 + 130 = 610 < 720),
+        // but flicked hard to the right (+1800 pt/s) and upward (-1800 pt/s).
+        let flung = snap_to_edge_or_corner((480.0, 220.0), (1800.0, -1800.0), frame, height, SIZE);
+        assert_eq!(flung.side, DockSide::Right);
+        assert_eq!(flung.corner, Some(DockCorner::Top));
+        assert_eq!(flung.x, 1440.0 - SIZE.0);
+        assert_eq!(flung.y, 25.0);
+    }
+
+    #[test]
+    fn migrates_legacy_bottom_center_position_cleanly_onto_a_corner() {
+        let (frame, height) = screen();
+        // Legacy bottom-center saved coordinates: (550, 730)
+        let migrated = resolve_snap_placement(Some((550.0, 730.0)), frame, height, SIZE);
+        assert_eq!(migrated.x, 0.0); // 550 + 130 = 680 < 720 -> Left wall
+        assert_eq!(migrated.corner, Some(DockCorner::Bottom));
+    }
+
+    #[test]
+    fn a_snapped_edge_position_round_trips_through_save_and_relaunch() {
+        let (frame, height) = screen();
+        for docked in [(0.0, 25.0), (0.0, 360.0), (1180.0, 400.0), (1180.0, 746.0)] {
+            assert_eq!(
+                resolve_position(Some(docked), frame, height, SIZE),
+                docked,
+                "an edge-docked position must survive a relaunch verbatim"
+            );
+        }
+    }
+
+    #[test]
+    fn recovers_positions_saved_on_disconnected_displays() {
+        let (frame, height) = screen();
+        for offscreen in [
+            (-1800.0, 300.0),
+            (3200.0, 1400.0),
+            (500.0, -600.0),
+            (500.0, 2400.0),
+        ] {
+            let (x, y) = resolve_position(Some(offscreen), frame, height, SIZE);
+            assert!(x == frame.x || x == frame.x + frame.width - SIZE.0);
+            assert!(y >= height - (frame.y + frame.height));
+            assert!(y + SIZE.1 <= height - frame.y);
+        }
+    }
+
+    #[test]
+    fn nearest_frame_picks_the_monitor_containing_or_closest_to_drop() {
+        let primary = VisibleFrame {
+            x: 0.0,
+            y: 0.0,
+            width: 1440.0,
+            height: 900.0,
+        };
+        let right_ext = VisibleFrame {
+            x: 1440.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let screens = [primary, right_ext];
+
+        let on_ext = nearest_frame(&screens, (1650.0, 300.0), 900.0, SIZE).unwrap();
+        assert_eq!(on_ext, right_ext);
+
+        let on_pri = nearest_frame(&screens, (120.0, 300.0), 900.0, SIZE).unwrap();
+        assert_eq!(on_pri, primary);
+    }
+
+    #[test]
+    fn orb_hover_rect_hugs_the_active_sidewall_not_empty_interior_space() {
+        let (frame, height) = screen();
+        let p = resolve_snap_placement(None, frame, height, SIZE); // Right wall
+        let bottom = appkit_bottom_from_tauri_top(p.y, SIZE.1, height);
+        let window = (p.x, bottom, SIZE.0, SIZE.1);
+
+        let collapsed = orb_rect(window, DockSide::Right, COLLAPSED_ORB);
+        // Flush with the screen's right edge (1440.0) and vertically centered.
+        assert_eq!(collapsed.0 + collapsed.2, 1440.0);
+        let cursor_on_bezel_orb = (1430.0, collapsed.1 + COLLAPSED_ORB.1 / 2.0);
+        assert!(is_within_padding(cursor_on_bezel_orb, collapsed, SLACK));
+
+        // 120pt inward inside the transparent 260pt window is empty desktop and must NOT expand!
+        let cursor_in_empty_window = (1440.0 - 140.0, collapsed.1 + COLLAPSED_ORB.1 / 2.0);
+        assert!(
+            !is_within_padding(cursor_in_empty_window, collapsed, SLACK),
+            "empty interior half of the HUD window must not trigger phantom hover expansion"
+        );
+
+        // Once expanded, moving inward onto the satellite pill keeps it open.
+        let expanded = orb_rect(window, DockSide::Right, EXPANDED_ORB);
+        assert!(is_within_padding(cursor_in_empty_window, expanded, SLACK));
+    }
+
+    #[test]
+    fn left_wall_orb_hover_rect_hugs_left_edge() {
+        let window = (0.0, 400.0, SIZE.0, SIZE.1);
+        let collapsed = orb_rect(window, DockSide::Left, COLLAPSED_ORB);
+        assert_eq!(collapsed.0, 0.0);
+        assert!(is_within_padding((10.0, 442.0), collapsed, SLACK));
+        assert!(!is_within_padding((180.0, 442.0), collapsed, SLACK));
+    }
+
+    #[test]
+    fn flipping_against_the_wrong_screen_height_moves_the_hover_zone_off_the_orb() {
         let (frame, height) = screen();
         let (x, y) = resolve_position(None, frame, height, SIZE);
-
         let correct = appkit_bottom_from_tauri_top(y, SIZE.1, height);
         let wrong = appkit_bottom_from_tauri_top(y, SIZE.1, 1440.0);
-        assert_eq!(wrong - correct, 540.0, "the two flips must actually differ");
 
-        let nub = pill_rect((x, correct, SIZE.0, SIZE.1), NUB);
-        let cursor = (nub.0 + NUB.0 / 2.0, nub.1 + NUB.1 / 2.0);
-        assert!(is_within_padding(cursor, nub, SLACK));
-        assert!(
-            !is_within_padding(cursor, pill_rect((x, wrong, SIZE.0, SIZE.1), NUB), SLACK),
-            "the wrong flip height must miss — this is the multi-monitor bug"
-        );
-    }
-
-    /// The collapsed nub and expanded pill, mirroring `hud::panel`'s constants.
-    const NUB: (f64, f64) = (44.0, 5.0);
-    const EXPANDED: (f64, f64) = (260.0, 62.0);
-    const SLACK: f64 = 10.0;
-
-    /// The island at its default spot, as `(window_rect, cursor_on_the_nub)` in
-    /// AppKit coordinates.
-    fn island_at_rest() -> ((f64, f64, f64, f64), (f64, f64)) {
-        let (frame, height) = screen();
-        let (x, y) = resolve_position(None, frame, height, SIZE);
-        let bottom = appkit_bottom_from_tauri_top(y, SIZE.1, height);
-        let window = (x, bottom, SIZE.0, SIZE.1);
-        let nub = pill_rect(window, NUB);
-        (window, (nub.0 + NUB.0 / 2.0, nub.1 + NUB.1 / 2.0))
+        let orb = orb_rect((x, correct, SIZE.0, SIZE.1), DockSide::Right, COLLAPSED_ORB);
+        let cursor = (orb.0 + COLLAPSED_ORB.0 / 2.0, orb.1 + COLLAPSED_ORB.1 / 2.0);
+        assert!(is_within_padding(cursor, orb, SLACK));
+        assert!(!is_within_padding(
+            cursor,
+            orb_rect((x, wrong, SIZE.0, SIZE.1), DockSide::Right, COLLAPSED_ORB),
+            SLACK,
+        ));
     }
 
     #[test]
-    fn the_nub_is_centered_along_the_bottom_of_its_window() {
-        let (window, _) = island_at_rest();
-        let nub = pill_rect(window, NUB);
-        // Horizontally centered, and sitting PILL_BOTTOM_INSET above the window's
-        // bottom edge — mirroring `bottom: 8px` + `translateX(-50%)` in hud.css.
-        assert_eq!(nub.0 - window.0, (SIZE.0 - NUB.0) / 2.0);
-        assert_eq!(nub.1 - window.1, PILL_BOTTOM_INSET);
-        assert_eq!((nub.2, nub.3), NUB);
-        // Both rects share a horizontal center, so the nub can't drift sideways.
-        assert_eq!(nub.0 + nub.2 / 2.0, window.0 + window.2 / 2.0);
-    }
-
-    #[test]
-    fn hovering_the_nub_itself_registers() {
-        let (window, on_nub) = island_at_rest();
-        assert!(is_within_padding(on_nub, pill_rect(window, NUB), SLACK));
-    }
-
-    #[test]
-    fn empty_space_above_the_nub_does_not_register() {
-        // The bug this fixed: the window is 88pt tall while the nub is 5pt, so
-        // hit-testing the *window* claimed a hover from ~75pt above anything drawn
-        // — the island expanded with the cursor nowhere near it.
-        let (window, on_nub) = island_at_rest();
-        let empty = (on_nub.0, on_nub.1 + 60.0);
-
-        assert!(
-            is_within_padding(empty, window, 48.0),
-            "precondition: the old window-plus-padding test accepted this point"
-        );
-        assert!(
-            !is_within_padding(empty, pill_rect(window, NUB), SLACK),
-            "60pt above a 5pt nub is empty transparency and must not expand the island"
-        );
-    }
-
-    #[test]
-    fn the_hot_zone_is_a_small_multiple_of_the_nub_not_a_huge_one() {
-        // Guards the *feel*: the slack exists only to make a 5pt-tall target
-        // acquirable, so the zone must stay in the neighborhood of the nub. The
-        // window-based test was 80,224pt² against a 220pt² nub — 365x.
-        let (window, _) = island_at_rest();
-        let nub = pill_rect(window, NUB);
-        let zone = (nub.2 + 2.0 * SLACK) * (nub.3 + 2.0 * SLACK);
-        assert!(zone < 12.0 * (nub.2 * nub.3), "hot zone {zone}pt² is too generous");
-        // Still comfortably clickable: at least 24pt tall, Apple's minimum target.
-        assert!(nub.3 + 2.0 * SLACK >= 24.0);
-    }
-
-    #[test]
-    fn a_cursor_resting_on_the_expanded_pill_keeps_it_open() {
-        // Why the hit test follows the drawn state: opening the pill puts most of it
-        // *above* the nub the cursor landed on. Testing the nub while the expanded
-        // pill is showing would collapse it as soon as the user moved up to read it,
-        // reopen it on the way back, and flicker.
-        let (window, _) = island_at_rest();
-        let expanded = pill_rect(window, EXPANDED);
-        let reading = (expanded.0 + EXPANDED.0 / 2.0, expanded.1 + EXPANDED.1 - 8.0);
-
-        assert!(is_within_padding(reading, expanded, SLACK), "must stay open");
-        assert!(
-            !is_within_padding(reading, pill_rect(window, NUB), SLACK),
-            "precondition: this point is off the nub, so a nub-only test would flicker"
-        );
-    }
-
-    #[test]
-    fn leaving_the_expanded_pill_collapses_it() {
-        // The other half: the expanded rect must not be sticky either.
-        let (window, _) = island_at_rest();
-        let expanded = pill_rect(window, EXPANDED);
-        let above = (expanded.0 + EXPANDED.0 / 2.0, expanded.1 + EXPANDED.1 + SLACK + 1.0);
-        let beside = (expanded.0 - SLACK - 1.0, expanded.1 + EXPANDED.1 / 2.0);
-        assert!(!is_within_padding(above, expanded, SLACK));
-        assert!(!is_within_padding(beside, expanded, SLACK));
-    }
-
-    #[test]
-    fn the_pill_tracks_the_window_when_the_island_is_dragged() {
-        // The hot zone is derived from the live window rect, so dragging must carry
-        // it along rather than leaving it at the old spot.
-        let (window, on_nub) = island_at_rest();
-        let moved = (window.0 + 300.0, window.1 + 200.0, window.2, window.3);
-        let moved_nub = pill_rect(moved, NUB);
-
-        assert!(!is_within_padding(on_nub, moved_nub, SLACK), "old spot is now cold");
-        let follows = (on_nub.0 + 300.0, on_nub.1 + 200.0);
-        assert!(is_within_padding(follows, moved_nub, SLACK), "hot zone must follow");
-    }
-
-    #[test]
-    fn pins_to_the_frame_origin_when_the_window_exceeds_the_visible_area() {
-        // Degenerate case: a visible area smaller than the island itself. We must
-        // still return the frame's own corner, not a position past it.
-        let frame = VisibleFrame { x: 0.0, y: 0.0, width: 100.0, height: 50.0 };
+    fn pins_to_frame_origin_when_window_exceeds_tiny_visible_area() {
+        let frame = VisibleFrame {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 50.0,
+        };
         let (x, y) = resolve_position(Some((900.0, 900.0)), frame, 50.0, SIZE);
-        assert_eq!(x, 0.0);
-        assert_eq!(y, 0.0);
-    }
-
-    #[test]
-    fn respects_a_non_zero_frame_origin() {
-        // Second display placed to the right of the primary one.
-        let frame = VisibleFrame { x: 1440.0, y: 0.0, width: 1920.0, height: 1080.0 };
-        let (x, _) = resolve_position(None, frame, 1080.0, SIZE);
-        assert_eq!(x, 1440.0 + (1920.0 - 340.0) / 2.0);
-    }
-
-    const RECT: (f64, f64, f64, f64) = (100.0, 100.0, 340.0, 88.0);
-
-    #[test]
-    fn a_point_inside_the_rect_is_near() {
-        assert!(is_within_padding((200.0, 150.0), RECT, 48.0));
-    }
-
-    #[test]
-    fn a_point_just_inside_the_padding_is_near() {
-        // 47px left of the rect's left edge, with 48px of padding.
-        assert!(is_within_padding((53.0, 150.0), RECT, 48.0));
-        // 47px above the rect's top edge (y grows up here).
-        assert!(is_within_padding((200.0, 235.0), RECT, 48.0));
-    }
-
-    #[test]
-    fn a_point_beyond_the_padding_is_not_near() {
-        assert!(!is_within_padding((51.0, 150.0), RECT, 48.0));
-        assert!(!is_within_padding((200.0, 237.0), RECT, 48.0));
-        assert!(!is_within_padding((489.0, 150.0), RECT, 48.0));
-        assert!(!is_within_padding((200.0, 51.0), RECT, 48.0));
-    }
-
-    #[test]
-    fn zero_padding_reduces_to_plain_containment() {
-        assert!(is_within_padding((100.0, 100.0), RECT, 0.0));
-        assert!(is_within_padding((440.0, 188.0), RECT, 0.0));
-        assert!(!is_within_padding((99.0, 100.0), RECT, 0.0));
-        assert!(!is_within_padding((441.0, 188.0), RECT, 0.0));
+        assert_eq!((x, y), (0.0, 0.0));
     }
 }

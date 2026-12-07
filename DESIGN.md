@@ -8,9 +8,9 @@ Product-specific UI taste and craft rules for `whisp-rs` (`src-ui/`). All rules 
   Why: true desktop vibrancy and optical specular rims give Whisp2 a crisp, modern first-party macOS 26 feel without muddy sepia bevels or fake blur over opaque surfaces.
   <!-- 2026-12-06: "A" — committed to True macOS 26 Liquid Glass -->
 
-- **Always-on-top ambient overlays seen dozens–100+ times/day (Floating HUD, live recording status) always use a minimal Liquid Glass slimline capsule (`--pill-bg`, `backdrop-filter: blur(18px) saturate(190%)`, dual specular rim) with a continuous organic amber SVG ribbon (`--studio-amber`), never opaque hardware meters or multi-bar equalizers.**
-  Why: high-frequency dictation surfaces sit in peripheral vision over other apps and should feel like a calm, luminous glass lens.
-  <!-- 2026-12-06: "keep Whisper" + Liquid Glass optical lens upgrade -->
+- **Always-on-top ambient overlays seen dozens–100+ times/day (Edge Orb HUD, live recording status) always use an edge- and corner-magnetic Liquid Glass circular lens (`--orb-bg`, `backdrop-filter: blur(18px) saturate(190%)`, dual specular rim, half-tucked into the sidewall at rest with Whisp's 5-bar emblem) paired with concentric organic amber SVG voice rings (`--studio-amber`) and an inward satellite control pill — never center-floating blockers, opaque hardware meters, or multi-bar equalizers.**
+  Why: high-frequency dictation surfaces sit in peripheral vision over other apps; docking magnetically to sidewalls and corners keeps active documents unblocked while radial acoustic rings read identically on every wall and corner.
+  <!-- 2026-12-07: "keep Orb" (/prototype edge-sticky HUD) -->
 
 ## Typography
 

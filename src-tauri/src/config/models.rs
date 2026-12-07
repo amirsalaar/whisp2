@@ -47,6 +47,19 @@ pub enum HotkeyTrigger {
     Fn,
 }
 
+impl HotkeyTrigger {
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            Self::LeftOption => "Left ⌥",
+            Self::RightOption => "Right ⌥",
+            Self::LeftCommand => "Left ⌘",
+            Self::RightCommand => "Right ⌘",
+            Self::RightControl => "Right ⌃",
+            Self::Fn => "Fn",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
     pub provider: TranscriptionProvider,

@@ -69,7 +69,8 @@ make ui-build     # tsc + vite build
 | `injection/text.rs` | macOS-only (`#[cfg(target_os = "macos")]`). CGEvent Unicode posting in 20-char UTF-16 chunks; terminal apps get longer delays |
 | `lifecycle.rs` | macOS-only (`#[cfg(target_os = "macos")]`). Adds `applicationShouldTerminate:` to `tao`'s `NSApplicationDelegate` to cancel spurious `aevt`/`quit` Apple Events from `/usr/libexec/linkd` (macOS 27+ Apple Intelligence idle reaper) while allowing user quits and system logout/restart/shutdown |
 | `updater.rs` | macOS-only (`#[cfg(target_os = "macos")]`). Polls GitHub Releases (`amirsalaar/whisp2`), updates the tray menu and Settings banner when a newer stable version is published, and performs SHA-256-verified in-place `.app` auto-update + relaunch |
-| `hud/panel.rs` | NSPanel-based floating HUD window (separate from the settings WebView) |
+| `hud/panel.rs` | Edge-docked Orb HUD window, 120 Hz magnetic snap spring, and sidewall-aware cursor proximity poll |
+| `hud/position.rs` | Pure multi-monitor sidewall & 4-corner snap geometry, velocity flick projection, and bezel hit-box math |
 | `config/models.rs` | `AppConfig`, `TranscriptionProvider`, `RecordingMode`, `HotkeyTrigger` |
 | `config/persistence.rs` | JSON config at `~/Library/Application Support/com.whisp2.app/config.json` |
 | `history/store.rs` | SQLite via sqlx; `history.db` in the app support dir |
@@ -79,7 +80,7 @@ make ui-build     # tsc + vite build
 | `keychain.rs` | macOS Keychain read/write for API keys (`openai_api_key`, `groq_api_key`, `gemini_api_key`) |
 | `permissions/` | `has_accessibility()`, `has_input_monitoring()`, `check_microphone()` |
 | `commands/audio.rs` | iOS recording start/stop commands invoked by `WhispIntent` |
-| `commands/hud.rs` | Show/hide the macOS HUD panel |
+| `commands/hud.rs` | Orb HUD commands (`hud_start_recording`, `hud_stop_recording`, `hud_cancel_recording`, `hud_snap_to_edge`, `hud_cancel_snap`, `hud_save_position`, `hud_current_state`, `hud_current_dock`) |
 | `commands/shortcut.rs` | Hotkey capture for the settings UI |
 | `commands/model_download.rs` | Download Whisper models; emits `model_download_progress`. `resolve_model_path` joins the stored filename with `app_support_dir()/models/` |
 | `commands/diagnostics.rs` | Log access for bug reports. iOS: `read_ios_log`/`clear_ios_log` (FFI to Swift `WhispLogger`). macOS: `read_recent_logs` (newest daily files first, capped at 256 KB for copy/paste) and `open_log_dir` (reveal logs in Finder); both stubbed off-macOS so the shared `invoke_handler` stays uniform |
@@ -92,7 +93,7 @@ Before building or changing UI, read `DESIGN.md`.
 
 - **`App.tsx`** — single settings window; tabs: Settings, History, Dictionary, Permissions. All state is local React state; calls backend via `invoke`. No router, no state management library.
 - **`Onboarding.tsx`** — shown once on first launch (gated by `localStorage.whisp_onboarding_done`).
-- **`hud.ts`** — pure DOM script loaded in the HUD WebView (not in `App.tsx`). Listens for `hud_state` Tauri events; renders the floating HUD states imperatively. (Also subscribes to `audio_level`, but no current backend code path emits it — legacy listener.)
+- **`hud.ts`** — pure DOM script loaded in the HUD WebView (`hud.html`, not in `App.tsx`). Listens for `hud_state`, `hud_dock`, and `audio_level` Tauri events; renders the half-tucked edge Orb, concentric radial SVG voice rings, inward satellite controls, and 1:1 pointer drag with velocity-seeded edge/corner snap.
 
 ### iOS Architecture
 

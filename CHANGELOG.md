@@ -7,6 +7,21 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-07
+
+### Changed
+- **Magnetic Edge & Corner Orb HUD.** Replaced the center-floating bottom pill with an edge- and corner-sticky Liquid Glass circular Orb lens that stays out of your active document. At rest, the 42 px glass lens tucks halfway into the left or right screen sidewall displaying Whisp's 5-bar emblem; hovering reveals your configured hotkey pill, clicking the Orb starts or stops dictation directly, and dragging 1:1 across the screen snaps magnetically to either sidewall or any of the four screen corners (with flick-velocity projection across monitors and a 120 Hz damped spring settle). During recording, the Orb pulls slightly inward and renders concentric organic amber SVG voice rings driven by your live microphone level alongside an inward timer, Discard, and Stop satellite pill.
+
+## [1.10.3] - 2026-12-07
+
+### Fixed
+- **Concentric macOS traffic lights inside the floating Liquid Glass sidebar.** Positioned the native window controls at `(21, 30)` so they sit concentrically inside the `18px` rounded sidebar corner and aligned the sidebar drag region, Settings header, and Onboarding topbar to the `28pt` traffic-light centerline.
+
+## [1.10.2] - 2026-12-06
+
+### Fixed
+- **Edge-case layout hardening, SQLite-paginated History, RTL controls, and prompt-free Keychain checks.** Added SQLite-backed paginated History search (`get_history_page`, removing the 100-entry cap) and Dictionary filtering/pagination, fixed segmented thumb and switch knob geometry in RTL layouts, wrapped narrow settings and 320 px onboarding grids cleanly, and switched Settings API-key checks to metadata-only Keychain lookups so opening Settings never triggers macOS Keychain ACL prompts.
+
 ## [1.10.1] - 2026-12-06
 
 ### Fixed

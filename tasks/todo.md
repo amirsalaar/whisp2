@@ -173,3 +173,22 @@ provider. Not a model-string swap: it lives on a different API surface.
       clippy `-D warnings`, ui-build, ui-lint (one pre-existing warning), fmt.
 - [ ] **Not verified against the live API** — no Gemini key was used, so the
       request shape is doc-derived. One real dictation with a key confirms it.
+
+## Done: magnetic edge & corner Orb HUD (2026-12-07)
+
+Explored 4 edge-docked HUD prototypes (`Seam`, `Tab`, `Orb`, `Crest`) behind a
+live visual picker; promoted **Orb** into production and deleted the prototype
+surfaces.
+
+- [x] `hud/position.rs` — sidewall (`Left`/`Right`) & 4-corner (`Top`/`Bottom`)
+      magnetic snap geometry, flick-velocity projection, `nearest_frame`
+      multi-monitor selection, and sidewall-aware `orb_rect` hover hit-testing.
+- [x] `hud/panel.rs` + `commands/hud.rs` — 120 Hz damped spring window snap
+      (`hud_snap_to_edge` / `hud_cancel_snap`), live `hud_dock` orientation
+      events, and click-to-record (`hud_start_recording`) routed through
+      `hotkey_task`.
+- [x] `src-ui/src/hud.ts` + `hud.css` — half-tucked 42 px Liquid Glass Orb with
+      Whisp's 5-bar emblem, dual concentric organic SVG voice rings driven by
+      `audio_level`, inward satellite controls, and 1:1 pointer drag.
+- [x] Quality gates: 141 Rust tests, clippy `-D warnings`, `ui-lint`, `ui-build`
+      all green; prototype surface cleaned up.

@@ -91,6 +91,8 @@ pub struct AppState {
     pub download_abort: Arc<AtomicBool>,
     pub recording_cmd_tx: mpsc::Sender<RecordingCommand>,
     #[cfg(target_os = "macos")]
+    pub hotkey_event_tx: std::sync::mpsc::SyncSender<HotkeyEvent>,
+    #[cfg(target_os = "macos")]
     pub pending_update: Arc<RwLock<Option<crate::updater::UpdateInfo>>>,
     #[cfg(target_os = "macos")]
     pub update_in_progress: Arc<AtomicBool>,
@@ -191,9 +193,17 @@ pub fn spawn_tasks(
                     };
                     let mode = state_hk.config.read().unwrap().recording_mode.clone();
                     match (&current, &event) {
-                        (RecordingState::Idle, HotkeyEvent::KeyDown(bundle_id)) => {
+                        (RecordingState::Idle, HotkeyEvent::KeyDown(bundle_id) | HotkeyEvent::HudStart(bundle_id)) => {
                             let _ = cmd_tx_hk.send(RecordingCommand::Start(bundle_id.clone())).await;
                             RecordingState::Recording
+                        }
+                        (RecordingState::Recording, HotkeyEvent::HudStop) => {
+                            let _ = cmd_tx_hk.send(RecordingCommand::Stop).await;
+                            RecordingState::Processing
+                        }
+                        (RecordingState::Recording, HotkeyEvent::HudCancel) => {
+                            let _ = cmd_tx_hk.send(RecordingCommand::Cancel).await;
+                            RecordingState::Idle
                         }
                         (RecordingState::Recording, HotkeyEvent::KeyUp) => {
                             match mode {
@@ -262,6 +272,10 @@ pub fn spawn_tasks(
                 let desired = hud::panel::hud_state_for(&current, cursor_near);
                 let label = match &current {
                     RecordingState::Error(msg) => Some(msg.clone()),
+                    RecordingState::Idle if matches!(desired, hud::panel::HudState::ExpandedIdle) => {
+                        let hk = state_hk.config.read().unwrap().hotkey.short_label();
+                        Some(hk.to_string())
+                    }
                     _ => None,
                 };
                 // Dedup on the label as well as the state: `HudState::Error` carries
@@ -884,6 +898,11 @@ pub fn run() {
 
         let (cmd_tx, cmd_rx) = mpsc::channel::<RecordingCommand>(8);
 
+        #[cfg(target_os = "macos")]
+        let hotkey = config.hotkey.clone();
+        #[cfg(target_os = "macos")]
+        let (hotkey_tx, hotkey_rx) = std::sync::mpsc::sync_channel::<HotkeyEvent>(64);
+
         let app_state = AppState {
             config: Arc::new(RwLock::new(config)),
             db,
@@ -894,17 +913,14 @@ pub fn run() {
             download_abort: Arc::new(AtomicBool::new(false)),
             recording_cmd_tx: cmd_tx,
             #[cfg(target_os = "macos")]
+            hotkey_event_tx: hotkey_tx.clone(),
+            #[cfg(target_os = "macos")]
             pending_update: Arc::new(RwLock::new(None)),
             #[cfg(target_os = "macos")]
             update_in_progress: Arc::new(AtomicBool::new(false)),
             #[cfg(target_os = "macos")]
             recording_busy: Arc::new(AtomicBool::new(false)),
         };
-
-        #[cfg(target_os = "macos")]
-        let hotkey = app_state.config.read().unwrap().hotkey.clone();
-        #[cfg(target_os = "macos")]
-        let (hotkey_tx, hotkey_rx) = std::sync::mpsc::sync_channel::<HotkeyEvent>(64);
 
         let state_arc = Arc::new(app_state.clone());
 
@@ -962,10 +978,14 @@ pub fn run() {
                 commands::diagnostics::clear_ios_log,
                 commands::diagnostics::read_recent_logs,
                 commands::diagnostics::open_log_dir,
+                commands::hud::hud_start_recording,
                 commands::hud::hud_stop_recording,
                 commands::hud::hud_cancel_recording,
                 commands::hud::hud_save_position,
+                commands::hud::hud_snap_to_edge,
+                commands::hud::hud_cancel_snap,
                 commands::hud::hud_current_state,
+                commands::hud::hud_current_dock,
                 commands::updater::get_app_version,
                 commands::updater::get_pending_update,
                 commands::updater::check_for_updates,
