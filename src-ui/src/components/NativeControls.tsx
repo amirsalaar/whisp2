@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Radio } from "@base-ui/react/radio";
 import { RadioGroup } from "@base-ui/react/radio-group";
 import { Select } from "@base-ui/react/select";
@@ -79,6 +79,7 @@ export function NativeSelect<T extends string>({
         <Select.Trigger
           className="native-select-trigger"
           aria-label={ariaLabel}
+          title={current?.label ?? value}
         >
           <span className="native-select-label">{current?.label ?? value}</span>
           <Select.Icon className="native-select-chevron">
@@ -100,6 +101,7 @@ export function NativeSelect<T extends string>({
                     key={opt.value}
                     value={opt.value}
                     label={opt.label}
+                    title={opt.label}
                     className="native-popover-item"
                   >
                     <span className="native-popover-check" aria-hidden="true">
@@ -170,10 +172,12 @@ export function NativeSegmented<T extends string>({
       <span
         className="native-seg-thumb"
         aria-hidden="true"
-        style={{
-          width: `calc((100% - 6px) / ${options.length})`,
-          transform: `translateX(${activeIdx * 100}%)`,
-        }}
+        style={
+          {
+            width: `calc((100% - 6px) / ${options.length})`,
+            "--seg-index": activeIdx,
+          } as CSSProperties
+        }
       />
       {options.map((opt) => (
         <Radio.Root

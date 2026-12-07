@@ -240,6 +240,7 @@ function buildExpandedIdleSlot(): HTMLElement {
   const subtitle = document.createElement('div');
   subtitle.className = 'hud-subtitle';
   subtitle.textContent = idleLabel;
+  subtitle.title = idleLabel;
 
   slot.appendChild(title);
   slot.appendChild(subtitle);
@@ -313,6 +314,7 @@ function buildErrorSlot(): HTMLElement {
   const status = document.createElement('span');
   status.className = 'hud-status hud-err-text';
   status.textContent = errorLabel;
+  status.title = errorLabel;
 
   slot.appendChild(dot);
   slot.appendChild(status);

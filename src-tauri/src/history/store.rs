@@ -63,6 +63,41 @@ pub async fn insert(
     })
 }
 
+fn escape_like_pattern(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('%');
+    for ch in raw.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('%');
+    out
+}
+
+fn map_history_rows(rows: Vec<HistoryRow>) -> Result<Vec<HistoryEntry>> {
+    rows.into_iter()
+        .map(|r| {
+            let created_at = chrono::DateTime::parse_from_rfc3339(&r.created_at)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            Ok(HistoryEntry {
+                id: r.id,
+                text: r.text,
+                source_app: r.source_app,
+                provider: r.provider,
+                word_count: r.word_count,
+                char_count: r.char_count,
+                created_at,
+            })
+        })
+        .collect()
+}
+
 pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<HistoryEntry>> {
     // Use runtime query_as (not the macro) to avoid DATABASE_URL at compile time.
     let rows: Vec<HistoryRow> = sqlx::query_as(
@@ -77,20 +112,70 @@ pub async fn list(pool: &SqlitePool, limit: i64) -> Result<Vec<HistoryEntry>> {
     .fetch_all(pool)
     .await?;
 
-    rows.into_iter().map(|r| {
-        let created_at = chrono::DateTime::parse_from_rfc3339(&r.created_at)
-            .map(|dt| dt.with_timezone(&Utc))
-            .unwrap_or_else(|_| Utc::now());
-        Ok(HistoryEntry {
-            id: r.id,
-            text: r.text,
-            source_app: r.source_app,
-            provider: r.provider,
-            word_count: r.word_count,
-            char_count: r.char_count,
-            created_at,
-        })
-    }).collect()
+    map_history_rows(rows)
+}
+
+pub async fn list_page(
+    pool: &SqlitePool,
+    limit: i64,
+    offset: i64,
+    query: Option<&str>,
+) -> Result<(Vec<HistoryEntry>, i64)> {
+    let limit = limit.clamp(1, 500);
+    let offset = offset.max(0);
+    let trimmed = query.map(str::trim).filter(|q| !q.is_empty());
+
+    if let Some(q) = trimmed {
+        let pattern = escape_like_pattern(q);
+        let (total,): (i64,) = sqlx::query_as(
+            r#"
+            SELECT COUNT(*)
+            FROM history
+            WHERE text LIKE ? ESCAPE '\' OR COALESCE(source_app, '') LIKE ? ESCAPE '\'
+            "#,
+        )
+        .bind(&pattern)
+        .bind(&pattern)
+        .fetch_one(pool)
+        .await?;
+
+        let rows: Vec<HistoryRow> = sqlx::query_as(
+            r#"
+            SELECT id, text, source_app, provider, word_count, char_count, created_at
+            FROM history
+            WHERE text LIKE ? ESCAPE '\' OR COALESCE(source_app, '') LIKE ? ESCAPE '\'
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            "#,
+        )
+        .bind(&pattern)
+        .bind(&pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+
+        Ok((map_history_rows(rows)?, total))
+    } else {
+        let (total,): (i64,) = sqlx::query_as("SELECT COUNT(*) FROM history")
+            .fetch_one(pool)
+            .await?;
+
+        let rows: Vec<HistoryRow> = sqlx::query_as(
+            r#"
+            SELECT id, text, source_app, provider, word_count, char_count, created_at
+            FROM history
+            ORDER BY created_at DESC
+            LIMIT ? OFFSET ?
+            "#,
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await?;
+
+        Ok((map_history_rows(rows)?, total))
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -194,5 +279,35 @@ mod tests {
         assert_eq!(entry.text, "check me");
         assert!(!entry.id.is_empty());
         assert_eq!(entry.source_app.as_deref(), Some("Safari"));
+    }
+
+    #[tokio::test]
+    async fn test_list_page_paginates_and_searches() {
+        let pool = test_pool().await;
+        for i in 0..7 {
+            let app = if i % 2 == 0 { Some("Slack") } else { Some("Notes") };
+            insert(&pool, &format!("dictation item {i}"), app, "whisper")
+                .await
+                .unwrap();
+        }
+        insert(&pool, "100% literal match", Some("Mail"), "whisper")
+            .await
+            .unwrap();
+
+        let (page1, total) = list_page(&pool, 3, 0, None).await.unwrap();
+        assert_eq!(total, 8);
+        assert_eq!(page1.len(), 3);
+
+        let (page3, total3) = list_page(&pool, 3, 6, None).await.unwrap();
+        assert_eq!(total3, 8);
+        assert_eq!(page3.len(), 2);
+
+        let (filtered, filtered_total) = list_page(&pool, 10, 0, Some("100%")).await.unwrap();
+        assert_eq!(filtered_total, 1);
+        assert_eq!(filtered[0].text, "100% literal match");
+
+        let (by_app, app_total) = list_page(&pool, 10, 0, Some("Slack")).await.unwrap();
+        assert_eq!(app_total, 4);
+        assert_eq!(by_app.len(), 4);
     }
 }

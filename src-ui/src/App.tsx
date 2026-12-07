@@ -71,6 +71,11 @@ interface HistoryEntry {
   created_at: string;
 }
 
+interface HistoryPage {
+  entries: HistoryEntry[];
+  total: number;
+}
+
 interface DictEntry {
   from: string;
   to: string;
@@ -93,6 +98,7 @@ type Tab = "settings" | "history" | "dictionary" | "permissions";
 type ThemePreference = "system" | "light" | "dark";
 
 const HISTORY_PAGE_SIZE = 50;
+const DICT_PAGE_SIZE = 50;
 
 const numberFmt = new Intl.NumberFormat();
 const pluralRules = new Intl.PluralRules("en-US");
@@ -101,13 +107,18 @@ const dateTimeFmt = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+function safeNonNegativeInt(n: number): number {
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
+}
+
 function formatNumber(n: number): string {
-  return numberFmt.format(n);
+  return numberFmt.format(safeNonNegativeInt(n));
 }
 
 function formatWordCount(count: number): string {
-  const noun = pluralRules.select(count) === "one" ? "word" : "words";
-  return `${numberFmt.format(count)} ${noun}`;
+  const safe = safeNonNegativeInt(count);
+  const noun = pluralRules.select(safe) === "one" ? "word" : "words";
+  return `${numberFmt.format(safe)} ${noun}`;
 }
 
 function formatHistoryTimestamp(iso: string): string {
@@ -399,6 +410,9 @@ export default function App() {
   const [geminiKey, setGeminiKey] = useState("");
   const [geminiKeyMasked, setGeminiKeyMasked] = useState(true);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const historyReqIdRef = useRef(0);
+  const historySearchRef = useRef("");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [accessibility, setAccessibility] = useState<boolean | null>(null);
@@ -406,10 +420,15 @@ export default function App() {
   const [inputMonitoring, setInputMonitoring] = useState<boolean | null>(null);
   const [checkingPerms, setCheckingPerms] = useState(false);
   const [historySearch, setHistorySearch] = useState("");
-  const [statusMsg, setStatusMsg] = useState("");
+  const [statusToast, setStatusToast] = useState<{
+    text: string;
+    kind: "success" | "error";
+  } | null>(null);
   const [dictEntries, setDictEntries] = useState<DictEntry[]>([]);
   const [dictFrom, setDictFrom] = useState("");
   const [dictTo, setDictTo] = useState("");
+  const [dictSearch, setDictSearch] = useState("");
+  const [visibleDictCount, setVisibleDictCount] = useState(DICT_PAGE_SIZE);
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [downloadedModels, setDownloadedModels] = useState<string[]>([]);
   const [parakeetModels, setParakeetModels] = useState<ModelInfo[]>([]);
@@ -444,11 +463,50 @@ export default function App() {
   );
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [showReleaseNotes, setShowReleaseNotes] = useState(false);
-  const [visibleHistoryCount, setVisibleHistoryCount] =
-    useState(HISTORY_PAGE_SIZE);
   const [expandedHistoryIds, setExpandedHistoryIds] = useState<Set<string>>(
     () => new Set(),
   );
+
+  const showStatus = (
+    text: string,
+    kind: "success" | "error" = "success",
+    durationMs?: number,
+  ) => {
+    setStatusToast({ text, kind });
+    if (durationMs && durationMs > 0) {
+      trackTimeout(() => {
+        setStatusToast((cur) => (cur?.text === text ? null : cur));
+      }, durationMs);
+    }
+  };
+
+  async function loadHistoryPage(
+    offset: number,
+    query: string,
+    append: boolean,
+  ) {
+    const reqId = ++historyReqIdRef.current;
+    try {
+      const page = await invoke<HistoryPage>("get_history_page", {
+        limit: HISTORY_PAGE_SIZE,
+        offset,
+        query: query.trim() || null,
+      });
+      if (reqId !== historyReqIdRef.current) return;
+      setHistoryTotal(page.total);
+      setHistory((prev) =>
+        append ? [...prev, ...page.entries] : page.entries,
+      );
+    } catch {
+      // Fallback for older backends without get_history_page
+      const items = await invoke<HistoryEntry[]>("get_history", {
+        limit: HISTORY_PAGE_SIZE,
+      });
+      if (reqId !== historyReqIdRef.current) return;
+      setHistory(items);
+      setHistoryTotal(items.length);
+    }
+  }
 
   const toggleHistoryExpand = (id: string) => {
     setExpandedHistoryIds((prev) => {
@@ -623,7 +681,7 @@ export default function App() {
     listen<string>("transcription_result", (e) => {
       const text = e.payload;
       setPasteReady(text);
-      invoke<HistoryEntry[]>("get_history", { limit: 100 }).then(setHistory);
+      void loadHistoryPage(0, historySearchRef.current, false);
       trackTimeout(() => {
         setPasteReady((cur) => (cur === text ? null : cur));
       }, 8000);
@@ -640,8 +698,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (tab === "history")
-      invoke<HistoryEntry[]>("get_history", { limit: 100 }).then(setHistory);
+    historySearchRef.current = historySearch;
+    if (tab === "history") {
+      void loadHistoryPage(0, historySearch, false);
+    }
+  }, [tab, historySearch]);
+
+  useEffect(() => {
     if (tab === "dictionary") loadDictionary();
   }, [tab]);
 
@@ -651,13 +714,17 @@ export default function App() {
 
   async function addEntry() {
     if (!dictFrom.trim()) return;
-    await invoke("add_dictionary_entry", {
-      from: dictFrom.trim(),
-      to: dictTo.trim(),
-    });
-    setDictFrom("");
-    setDictTo("");
-    await loadDictionary();
+    try {
+      await invoke("add_dictionary_entry", {
+        from: dictFrom.trim(),
+        to: dictTo.trim(),
+      });
+      setDictFrom("");
+      setDictTo("");
+      await loadDictionary();
+    } catch (e) {
+      showStatus(`Error: ${e}`, "error", 4000);
+    }
   }
 
   async function removeEntry(from: string) {
@@ -671,10 +738,9 @@ export default function App() {
     try {
       await invoke("set_config", { config });
       setSavedConfig(config);
-      setStatusMsg("Settings saved");
-      trackTimeout(() => setStatusMsg(""), 2200);
+      showStatus("Settings saved", "success", 2200);
     } catch (e) {
-      setStatusMsg(`Error: ${e}`);
+      showStatus(`Error: ${e}`, "error", 4500);
     } finally {
       setSaving(false);
     }
@@ -690,17 +756,15 @@ export default function App() {
     // overwrite the real stored key with junk and cause a 401 on the next call.
     const trimmed = value.trim();
     if (trimmed === "" || trimmed === MASKED_KEY) {
-      setStatusMsg("Enter your API key first");
-      trackTimeout(() => setStatusMsg(""), 2000);
+      showStatus("Enter your API key first", "error", 2200);
       return;
     }
     try {
       await invoke("set_api_key", { keyName, value: trimmed });
       onSaved();
-      setStatusMsg("API key saved");
-      trackTimeout(() => setStatusMsg(""), 2000);
+      showStatus("API key saved", "success", 2000);
     } catch (e) {
-      setStatusMsg(`Error: ${e}`);
+      showStatus(`Error: ${e}`, "error", 4500);
     }
   }
 
@@ -727,8 +791,7 @@ export default function App() {
       setSavedConfig(updated);
     } catch (e) {
       if (String(e) !== "Download aborted") {
-        setStatusMsg(`Download failed: ${e}`);
-        trackTimeout(() => setStatusMsg(""), 4000);
+        showStatus(`Download failed: ${e}`, "error", 4000);
       }
     } finally {
       setDownloadingModel(null);
@@ -759,8 +822,7 @@ export default function App() {
       setSavedConfig(updated);
     } catch (e) {
       if (String(e) !== "Download aborted") {
-        setStatusMsg(`Download failed: ${e}`);
-        trackTimeout(() => setStatusMsg(""), 4000);
+        showStatus(`Download failed: ${e}`, "error", 4000);
       }
     } finally {
       setDownloadingModel(null);
@@ -779,6 +841,7 @@ export default function App() {
   async function clearHistory() {
     await invoke("clear_history");
     setHistory([]);
+    setHistoryTotal(0);
   }
 
   async function runUpdateCheck() {
@@ -862,15 +925,15 @@ export default function App() {
       setConfig(fresh);
       setSavedConfig(fresh);
       setHistory([]);
+      setHistoryTotal(0);
       setOpenaiKey("");
       setGroqKey("");
       setGeminiKey("");
       setDownloadedModels([]);
       setDownloadedParakeetModels([]);
-      setStatusMsg("All data cleared");
-      trackTimeout(() => setStatusMsg(""), 2500);
+      showStatus("All data cleared", "success", 2500);
     } catch (e) {
-      setStatusMsg(`Reset failed: ${e}`);
+      showStatus(`Reset failed: ${e}`, "error", 4500);
     } finally {
       setSaving(false);
     }
@@ -945,6 +1008,7 @@ export default function App() {
   async function deleteEntry(id: string) {
     await invoke("delete_history_entry", { id });
     setHistory((h) => h.filter((e) => e.id !== id));
+    setHistoryTotal((t) => Math.max(0, t - 1));
   }
 
   if (showOnboarding) {
@@ -972,11 +1036,11 @@ export default function App() {
     microphone === false ||
     (!isIos && (accessibility === false || inputMonitoring === false));
 
-  const filteredHistory = history.filter(
+  const filteredDictEntries = dictEntries.filter(
     (e) =>
-      historySearch === "" ||
-      e.text.toLowerCase().includes(historySearch.toLowerCase()) ||
-      (e.source_app ?? "").toLowerCase().includes(historySearch.toLowerCase()),
+      dictSearch.trim() === "" ||
+      e.from.toLowerCase().includes(dictSearch.trim().toLowerCase()) ||
+      e.to.toLowerCase().includes(dictSearch.trim().toLowerCase()),
   );
 
   const micOptions = [
@@ -1009,7 +1073,9 @@ export default function App() {
                 ✓
               </div>
               <Dialog.Title>Copied to clipboard</Dialog.Title>
-              <div className="paste-ready-preview">{pasteReady}</div>
+              <div className="paste-ready-preview" dir="auto">
+                {pasteReady}
+              </div>
               <Dialog.Description className="paste-ready-hint">
                 Open your app, long-press the text field, tap <b>Paste</b>.
               </Dialog.Description>
@@ -1140,30 +1206,32 @@ export default function App() {
             </button>
           </nav>
 
-          <div className="sidebar-footer">
-            {pendingUpdate ? (
-              <button
-                type="button"
-                className="sidebar-update-pill"
-                onClick={() => {
-                  setUpdateBannerDismissed(false);
-                  setTab("settings");
-                }}
-                title={`Whisp v${pendingUpdate.latest_version} is available`}
-              >
-                <span className="sidebar-update-dot" />
-                <span className="sidebar-update-text">
-                  v{pendingUpdate.latest_version} ready
-                </span>
-              </button>
-            ) : (
-              appVersion && (
-                <span className="sidebar-version" title={`v${appVersion}`}>
-                  v{appVersion}
-                </span>
-              )
-            )}
-          </div>
+          {(pendingUpdate || appVersion) && (
+            <div className="sidebar-footer">
+              {pendingUpdate ? (
+                <button
+                  type="button"
+                  className="sidebar-update-pill"
+                  onClick={() => {
+                    setUpdateBannerDismissed(false);
+                    setTab("settings");
+                  }}
+                  title={`Whisp v${pendingUpdate.latest_version} is available`}
+                >
+                  <span className="sidebar-update-dot" />
+                  <span className="sidebar-update-text">
+                    v{pendingUpdate.latest_version} ready
+                  </span>
+                </button>
+              ) : (
+                appVersion && (
+                  <span className="sidebar-version" title={`v${appVersion}`}>
+                    v{appVersion}
+                  </span>
+                )
+              )}
+            </div>
+          )}
         </aside>
       )}
 
@@ -1174,10 +1242,14 @@ export default function App() {
             <h1 className="content-header-title" data-tauri-drag-region>
               {TAB_TITLES[tab]}
             </h1>
-            {statusMsg && (
-              <span className="header-status-pill" role="status">
-                <IconCheck size={11} />
-                <span>{statusMsg}</span>
+            {statusToast && (
+              <span
+                className={`header-status-pill${statusToast.kind === "error" ? " header-status-pill--error" : ""}`}
+                role={statusToast.kind === "error" ? "alert" : "status"}
+                title={statusToast.text}
+              >
+                {statusToast.kind === "success" && <IconCheck size={11} />}
+                <span className="header-status-text">{statusToast.text}</span>
               </span>
             )}
           </header>
@@ -1188,16 +1260,25 @@ export default function App() {
             {isIos && (
               <div className="page-header">
                 <h1 className="page-title">{TAB_TITLES[tab]}</h1>
-                {statusMsg && (
-                  <span className="header-status-pill" role="status">
-                    <IconCheck size={11} />
-                    <span>{statusMsg}</span>
+                {statusToast && (
+                  <span
+                    className={`header-status-pill${statusToast.kind === "error" ? " header-status-pill--error" : ""}`}
+                    role={statusToast.kind === "error" ? "alert" : "status"}
+                    title={statusToast.text}
+                  >
+                    {statusToast.kind === "success" && <IconCheck size={11} />}
+                    <span className="header-status-text">
+                      {statusToast.text}
+                    </span>
                   </span>
                 )}
               </div>
             )}
 
-            {!isIos && pendingUpdate && !updateBannerDismissed && (
+            {tab === "settings" &&
+              !isIos &&
+              pendingUpdate &&
+              !updateBannerDismissed && (
               <section className="update-banner">
                 <div className="update-banner-top">
                   <div className="update-banner-heading">
@@ -1375,6 +1456,7 @@ export default function App() {
                             <input
                               className="row-input"
                               type="text"
+                              maxLength={2048}
                               value={config.openai_api_url}
                               onChange={(e) =>
                                 setConfig({
@@ -1457,6 +1539,7 @@ export default function App() {
                             <input
                               className="row-input"
                               type="text"
+                              maxLength={2048}
                               value={config.groq_api_url}
                               onChange={(e) =>
                                 setConfig({
@@ -1600,7 +1683,7 @@ export default function App() {
                           <input
                             className="row-input row-input--sm"
                             type="text"
-                            maxLength={64}
+                            maxLength={35}
                             value={config.language ?? ""}
                             placeholder="Auto (en, fa, de…)"
                             onChange={(e) =>
@@ -1748,6 +1831,15 @@ export default function App() {
                   <section className="section-group">
                     <h2 className="section-label">On-Device Models</h2>
                     <div className="settings-card">
+                      {parakeetModels.length === 0 && (
+                        <div className="settings-row">
+                          <div className="row-label">
+                            <span className="row-desc">
+                              No Parakeet models available.
+                            </span>
+                          </div>
+                        </div>
+                      )}
                       {parakeetModels.map((m) => {
                         const isDownloaded = downloadedParakeetModels.includes(
                           m.name,
@@ -2244,12 +2336,9 @@ export default function App() {
                     type="search"
                     placeholder="Search transcriptions or apps…"
                     value={historySearch}
-                    onChange={(e) => {
-                      setHistorySearch(e.target.value);
-                      setVisibleHistoryCount(HISTORY_PAGE_SIZE);
-                    }}
+                    onChange={(e) => setHistorySearch(e.target.value)}
                   />
-                  {history.length > 0 && (
+                  {(history.length > 0 || historyTotal > 0) && (
                     <button
                       type="button"
                       className="btn-secondary"
@@ -2259,61 +2348,84 @@ export default function App() {
                     </button>
                   )}
                 </div>
-                {filteredHistory.length === 0 ? (
+                {history.length === 0 ? (
                   <div className="settings-card empty-state">
-                    <div className="empty-state-title">
-                      No transcriptions yet
-                    </div>
-                    <div className="empty-state-desc">
-                      {isIos
-                        ? "Tap record and speak — your transcriptions will appear here."
-                        : "Hold your hotkey and speak — your transcriptions will appear here."}
-                    </div>
+                    {historySearch.trim() !== "" ? (
+                      <>
+                        <div className="empty-state-title">
+                          No matching transcriptions
+                        </div>
+                        <div className="empty-state-desc">
+                          No transcriptions match &ldquo;
+                          {historySearch.trim()}&rdquo;.
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => setHistorySearch("")}
+                        >
+                          Clear Search
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <div className="empty-state-title">
+                          No transcriptions yet
+                        </div>
+                        <div className="empty-state-desc">
+                          {isIos
+                            ? "Tap record and speak — your transcriptions will appear here."
+                            : "Hold your hotkey and speak — your transcriptions will appear here."}
+                        </div>
+                      </>
+                    )}
                   </div>
                 ) : (
                   <div className="settings-card">
-                    {filteredHistory
-                      .slice(0, visibleHistoryCount)
-                      .map((entry) => {
-                        const isLong =
-                          entry.text.length > 240 || entry.text.includes("\n");
-                        const isExpanded = expandedHistoryIds.has(entry.id);
-                        return (
-                          <div key={entry.id} className="history-entry">
-                            <div
-                              className={`entry-text${isLong && !isExpanded ? " entry-text--clamped" : ""}`}
+                    {history.map((entry) => {
+                      const hasText = entry.text.trim().length > 0;
+                      const isLong =
+                        entry.text.length > 240 ||
+                        entry.text.split("\n").length > 4;
+                      const isExpanded = expandedHistoryIds.has(entry.id);
+                      return (
+                        <div key={entry.id} className="history-entry">
+                          <div
+                            dir="auto"
+                            className={`entry-text${!hasText ? " entry-text--empty" : ""}${isLong && !isExpanded ? " entry-text--clamped" : ""}`}
+                          >
+                            {hasText ? entry.text : "(Empty transcription)"}
+                          </div>
+                          {isLong && (
+                            <button
+                              type="button"
+                              className="entry-expand-btn"
+                              onClick={() => toggleHistoryExpand(entry.id)}
+                              aria-expanded={isExpanded}
                             >
-                              {entry.text}
-                            </div>
-                            {isLong && (
-                              <button
-                                type="button"
-                                className="entry-expand-btn"
-                                onClick={() => toggleHistoryExpand(entry.id)}
-                                aria-expanded={isExpanded}
+                              {isExpanded ? "Show less" : "Show more"}
+                            </button>
+                          )}
+                          <div className="entry-meta">
+                            <span className="entry-meta-item">
+                              {formatHistoryTimestamp(entry.created_at)}
+                            </span>
+                            <span className="entry-meta-item">
+                              {formatWordCount(entry.word_count)}
+                            </span>
+                            {entry.source_app && (
+                              <span
+                                className="app-pill"
+                                title={entry.source_app}
                               >
-                                {isExpanded ? "Show less" : "Show more"}
-                              </button>
+                                {entry.source_app}
+                              </span>
                             )}
-                            <div className="entry-meta">
-                              <span className="entry-meta-item">
-                                {formatHistoryTimestamp(entry.created_at)}
-                              </span>
-                              <span className="entry-meta-item">
-                                {formatWordCount(entry.word_count)}
-                              </span>
-                              {entry.source_app && (
-                                <span
-                                  className="app-pill"
-                                  title={entry.source_app}
-                                >
-                                  {entry.source_app}
-                                </span>
-                              )}
-                              <span className="entry-meta-spacer" />
+                            <div className="entry-meta-actions">
                               <button
                                 type="button"
                                 className="btn-ghost"
+                                disabled={!hasText}
                                 onClick={() => copyEntry(entry.id, entry.text)}
                               >
                                 {copiedId === entry.id ? "Copied ✓" : "Copy"}
@@ -2328,16 +2440,19 @@ export default function App() {
                               </button>
                             </div>
                           </div>
-                        );
-                      })}
-                    {filteredHistory.length > visibleHistoryCount && (
+                        </div>
+                      );
+                    })}
+                    {historyTotal > history.length && (
                       <div className="history-load-more">
                         <button
                           type="button"
                           className="btn-secondary"
                           onClick={() =>
-                            setVisibleHistoryCount(
-                              (c) => c + HISTORY_PAGE_SIZE,
+                            void loadHistoryPage(
+                              history.length,
+                              historySearch,
+                              true,
                             )
                           }
                         >
@@ -2345,13 +2460,10 @@ export default function App() {
                           {formatNumber(
                             Math.min(
                               HISTORY_PAGE_SIZE,
-                              filteredHistory.length - visibleHistoryCount,
+                              historyTotal - history.length,
                             ),
                           )}{" "}
-                          more (
-                          {formatNumber(
-                            filteredHistory.length - visibleHistoryCount,
-                          )}{" "}
+                          more ({formatNumber(historyTotal - history.length)}{" "}
                           remaining)
                         </button>
                       </div>
@@ -2378,7 +2490,7 @@ export default function App() {
                     className="row-input"
                     type="text"
                     maxLength={120}
-                    placeholder="Replacement (e.g. whisp-rs)"
+                    placeholder="Replacement (empty deletes word)"
                     value={dictTo}
                     onChange={(e) => setDictTo(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && addEntry()}
@@ -2391,6 +2503,20 @@ export default function App() {
                     Add
                   </button>
                 </div>
+                {dictEntries.length > DICT_PAGE_SIZE && (
+                  <div className="history-header">
+                    <input
+                      className="search-input"
+                      type="search"
+                      placeholder="Filter substitutions…"
+                      value={dictSearch}
+                      onChange={(e) => {
+                        setDictSearch(e.target.value);
+                        setVisibleDictCount(DICT_PAGE_SIZE);
+                      }}
+                    />
+                  </div>
+                )}
                 {dictEntries.length === 0 ? (
                   <div className="settings-card empty-state">
                     <div className="empty-state-title">
@@ -2401,25 +2527,77 @@ export default function App() {
                       Matches whole words.
                     </div>
                   </div>
+                ) : filteredDictEntries.length === 0 ? (
+                  <div className="settings-card empty-state">
+                    <div className="empty-state-title">
+                      No matching substitutions
+                    </div>
+                    <div className="empty-state-desc">
+                      No entries match &ldquo;{dictSearch.trim()}&rdquo;.
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setDictSearch("")}
+                    >
+                      Clear Filter
+                    </button>
+                  </div>
                 ) : (
                   <div className="settings-card">
-                    {dictEntries.map((entry) => (
-                      <div key={entry.from} className="settings-row dict-entry">
-                        <div className="dict-pair">
-                          <span className="dict-from">{entry.from}</span>
-                          <span className="dict-arrow">→</span>
-                          <span className="dict-to">{entry.to}</span>
+                    {filteredDictEntries
+                      .slice(0, visibleDictCount)
+                      .map((entry) => (
+                        <div key={entry.from} className="settings-row dict-entry">
+                          <div className="dict-pair">
+                            <span className="dict-from" dir="auto">
+                              {entry.from}
+                            </span>
+                            <span className="dict-arrow" aria-hidden="true">
+                              →
+                            </span>
+                            {entry.to ? (
+                              <span className="dict-to" dir="auto">
+                                {entry.to}
+                              </span>
+                            ) : (
+                              <span className="dict-deleted">(deleted)</span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            onClick={() => removeEntry(entry.from)}
+                            aria-label={`Remove ${entry.from}`}
+                          >
+                            <IconClose />
+                          </button>
                         </div>
+                      ))}
+                    {filteredDictEntries.length > visibleDictCount && (
+                      <div className="history-load-more">
                         <button
                           type="button"
-                          className="icon-btn"
-                          onClick={() => removeEntry(entry.from)}
-                          aria-label={`Remove ${entry.from}`}
+                          className="btn-secondary"
+                          onClick={() =>
+                            setVisibleDictCount((c) => c + DICT_PAGE_SIZE)
+                          }
                         >
-                          <IconClose />
+                          Show{" "}
+                          {formatNumber(
+                            Math.min(
+                              DICT_PAGE_SIZE,
+                              filteredDictEntries.length - visibleDictCount,
+                            ),
+                          )}{" "}
+                          more (
+                          {formatNumber(
+                            filteredDictEntries.length - visibleDictCount,
+                          )}{" "}
+                          remaining)
                         </button>
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </section>

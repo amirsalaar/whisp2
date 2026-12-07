@@ -929,6 +929,7 @@ pub fn run() {
                 commands::config::set_api_key,
                 commands::config::delete_api_key,
                 commands::history::get_history,
+                commands::history::get_history_page,
                 commands::history::delete_history_entry,
                 commands::history::clear_history,
                 commands::permissions::check_accessibility,

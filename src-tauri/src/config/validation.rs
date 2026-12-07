@@ -61,8 +61,13 @@ fn is_blocked_metadata_or_link_local(host: &str) -> bool {
 /// loopback (`localhost`, `127.0.0.1`, `[::1]`) so local self-hosted Whisper
 /// servers keep working, and blocks embedded credentials and cloud metadata
 /// link-local addresses.
+const MAX_API_URL_LEN: usize = 2048;
+
 pub fn validate_cloud_api_url(raw: &str) -> Result<reqwest::Url> {
     let trimmed = raw.trim();
+    if trimmed.len() > MAX_API_URL_LEN {
+        bail!("API URL exceeds maximum length of {MAX_API_URL_LEN} characters.");
+    }
     let url = reqwest::Url::parse(trimmed)
         .map_err(|e| anyhow::anyhow!("Invalid API URL '{trimmed}': {e}"))?;
 
@@ -177,6 +182,8 @@ mod tests {
         assert!(validate_cloud_api_url("https://169.254.169.254/latest/meta-data").is_err());
         assert!(validate_cloud_api_url("https://metadata.google.internal/computeMetadata").is_err());
         assert!(validate_cloud_api_url("file:///etc/passwd").is_err());
+        let oversized = format!("https://example.com/{}", "a".repeat(MAX_API_URL_LEN));
+        assert!(validate_cloud_api_url(&oversized).is_err());
     }
 
     #[test]

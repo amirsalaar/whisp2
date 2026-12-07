@@ -110,13 +110,12 @@ pub fn set_config(
 
 /// Reports whether an API key is stored in the Keychain, returning the masked
 /// sentinel instead of the raw secret so credentials never cross IPC into a
-/// WebView. `async` on purpose so a prompting Keychain never wedges the UI.
+/// WebView. Uses a metadata-only lookup (`exists`) so opening Settings never
+/// triggers a macOS Keychain ACL prompt.
 #[tauri::command]
 pub async fn get_api_key(key_name: String) -> Result<Option<String>, String> {
     let key_name = validation::validate_api_key_name(&key_name).map_err(|e| e.to_string())?;
-    let present = crate::keychain::get(key_name)
-        .map_err(|e| e.to_string())?
-        .is_some();
+    let present = crate::keychain::exists(key_name).map_err(|e| e.to_string())?;
     Ok(present.then(|| MASKED_KEY_SENTINEL.to_string()))
 }
 

@@ -131,6 +131,8 @@
 .hud-idle {
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hud-title,
@@ -138,6 +140,13 @@
 .hud-status {
   letter-spacing: -0.015em;
   white-space: nowrap;
+}
+
+.hud-title,
+.hud-subtitle {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hud-title {

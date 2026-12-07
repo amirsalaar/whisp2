@@ -45,6 +45,8 @@ const STEPS = [
   "done",
 ] as const;
 
+const sizeFmt = new Intl.NumberFormat();
+
 const ENGINES: Array<{
   value: Provider;
   label: string;
@@ -656,7 +658,15 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                       >
                         <div className="ob-model-copy">
                           <div className="ob-model-name">
-                            {m.name} <span>{m.size_mb} MB</span>
+                            {m.name}{" "}
+                            <span>
+                              {sizeFmt.format(
+                                Number.isFinite(m.size_mb) && m.size_mb >= 0
+                                  ? m.size_mb
+                                  : 0,
+                              )}{" "}
+                              MB
+                            </span>
                           </div>
                           <div className="ob-model-desc">{m.description}</div>
                         </div>
