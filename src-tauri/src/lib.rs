@@ -1002,6 +1002,11 @@ pub fn run() {
                 Manager,
             };
             builder = builder.setup(move |app| {
+                // Keep Whisp in Accessory activation policy (matching LSUIElement=true
+                // in Info.plist). tao defaults to Regular on launch unless explicitly
+                // overridden, and macOS refuses to float windows from a Regular app
+                // over another app's native Full-Screen Space.
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 lifecycle::install_quit_guard();
                 let app_handle = app.handle().clone();
 

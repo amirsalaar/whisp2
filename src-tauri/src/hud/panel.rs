@@ -3,12 +3,19 @@
 //! States drive the WebviewWindow content via Tauri events (`hud_state` and
 //! `hud_dock`). AppKit panel flags are applied post-creation via raw `msg_send!`.
 
-use std::sync::Mutex;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
-use objc2::msg_send;
-use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSEvent, NSPopUpMenuWindowLevel, NSScreen, NSWindowCollectionBehavior};
-use objc2_foundation::{MainThreadMarker, NSPoint};
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
+use objc2::{ffi, msg_send, sel, ClassType};
+use objc2_app_kit::{
+    NSEvent, NSEventType, NSPanel, NSPopUpMenuWindowLevel, NSScreen, NSWindowCollectionBehavior,
+    NSWindowStyleMask, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
+};
+use objc2_foundation::{MainThreadMarker, NSNotification, NSPoint};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -95,7 +102,114 @@ static CURRENT_DOCK: Mutex<HudDockInfo> = Mutex::new(HudDockInfo {
 
 /// Monotonic generation counter cancelling any in-flight spring snap animation
 /// when a new drag or snap begins.
-static SNAP_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static SNAP_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Ensures the macOS active-Space observer is registered at most once per process.
+static SPACE_OBSERVER_INSTALLED: AtomicBool = AtomicBool::new(false);
+
+struct PanelClass(&'static AnyClass);
+unsafe impl Send for PanelClass {}
+unsafe impl Sync for PanelClass {}
+
+static WHISP_HUD_PANEL_CLASS: OnceLock<PanelClass> = OnceLock::new();
+
+/// Returns (registering once) an `NSPanel` subclass (`WhispHudPanel`) matching
+/// `TaoWindow`'s `focusable: Bool` ivar layout so the HUD's `NSWindow` can be
+/// safely promoted to an `NSPanel` via `object_setClass`.
+///
+/// macOS WindowServer only allows `NSWindowStyleMask::NonactivatingPanel` on an
+/// `NSPanel`, and requires a non-activating panel (paired with
+/// `NSApplicationActivationPolicy::Accessory` and `FullScreenAuxiliary`) to stay
+/// visible over another app's native Full-Screen Space without Space-switching.
+fn whisp_hud_panel_class() -> &'static AnyClass {
+    WHISP_HUD_PANEL_CLASS
+        .get_or_init(|| unsafe {
+            let name = c"WhispHudPanel";
+            if let Some(existing) = AnyClass::get(name) {
+                return PanelClass(existing);
+            }
+            let superclass = NSPanel::class();
+            let mut decl = ClassBuilder::new(name, superclass)
+                .expect("failed to declare WhispHudPanel Objective-C class");
+            decl.add_ivar::<Bool>(c"focusable");
+            decl.add_method(
+                sel!(canBecomeMainWindow),
+                panel_can_become_main_window as unsafe extern "C" fn(_, _) -> _,
+            );
+            decl.add_method(
+                sel!(canBecomeKeyWindow),
+                panel_can_become_key_window as unsafe extern "C" fn(_, _) -> _,
+            );
+            decl.add_method(
+                sel!(sendEvent:),
+                panel_send_event as unsafe extern "C" fn(_, _, _),
+            );
+            PanelClass(decl.register())
+        })
+        .0
+}
+
+unsafe extern "C" fn panel_can_become_main_window(_this: &AnyObject, _sel: Sel) -> Bool {
+    Bool::NO
+}
+
+unsafe extern "C" fn panel_can_become_key_window(this: &AnyObject, _sel: Sel) -> Bool {
+    if let Some(ivar) = this.class().instance_variable(c"focusable") {
+        *ivar.load::<Bool>(this)
+    } else {
+        Bool::NO
+    }
+}
+
+unsafe extern "C" fn panel_send_event(this: &AnyObject, _sel: Sel, event: *mut AnyObject) {
+    if !event.is_null() {
+        let ev = &*(event as *const NSEvent);
+        if ev.r#type() == NSEventType::LeftMouseDown {
+            let is_movable: bool = msg_send![this, isMovableByWindowBackground];
+            if is_movable {
+                let _: () = msg_send![this, performWindowDragWithEvent: event];
+            }
+        }
+    }
+    let _: () = msg_send![super(this, NSPanel::class()), sendEvent: event];
+}
+
+/// Checks that `orig_cls` and `panel_cls` have identical instance size and
+/// `focusable` ivar offset before swapping the object's `isa` pointer.
+unsafe fn panel_layout_compatible(orig_cls: &AnyClass, panel_cls: &AnyClass) -> bool {
+    let orig_size = ffi::class_getInstanceSize(orig_cls);
+    let panel_size = ffi::class_getInstanceSize(panel_cls);
+    if orig_size != panel_size {
+        return false;
+    }
+    match (
+        orig_cls.instance_variable(c"focusable"),
+        panel_cls.instance_variable(c"focusable"),
+    ) {
+        (Some(orig_ivar), Some(panel_ivar)) => orig_ivar.offset() == panel_ivar.offset(),
+        (None, _) => true,
+        (Some(_), None) => false,
+    }
+}
+
+/// Promotes `TaoWindow` (`NSWindow` subclass) to `WhispHudPanel` (`NSPanel`
+/// subclass) in place so `NonactivatingPanel` and floating panel flags apply.
+unsafe fn upgrade_to_nspanel(ns_window: *mut AnyObject) -> bool {
+    let panel_cls = whisp_hud_panel_class();
+    let current_cls = (*ns_window).class();
+    if std::ptr::eq(current_cls, panel_cls) {
+        return true;
+    }
+    if !panel_layout_compatible(current_cls, panel_cls) {
+        tracing::error!(
+            "cannot convert HUD window {:?} to NSPanel: instance size or ivar layout mismatch",
+            current_cls.name()
+        );
+        return false;
+    }
+    ffi::object_setClass(ns_window, panel_cls);
+    true
+}
 
 pub fn current_dock() -> HudDockInfo {
     CURRENT_DOCK.lock().map(|g| *g).unwrap_or_default()
@@ -155,6 +269,11 @@ pub fn create(app: &AppHandle, saved_position: Option<(f64, f64)>) {
     };
 
     apply_panel_flags(&window);
+    install_space_change_observer(app);
+    // Re-assert panel flags on the next main-loop turn (after
+    // `applicationDidFinishLaunching` finishes applying `ActivationPolicy::Accessory`)
+    // so WindowServer binds the NSPanel to all Spaces including Full-Screen Spaces.
+    ensure_visible_on_active_space(app, false);
     if let Err(e) = window.set_ignore_cursor_events(true) {
         tracing::warn!(
             "HUD could not be made click-through ({}); it may block clicks to the app behind it",
@@ -488,6 +607,17 @@ fn apply_panel_flags(window: &tauri::WebviewWindow) {
             return;
         }
 
+        if upgrade_to_nspanel(ns_window) {
+            let current_mask: NSWindowStyleMask = msg_send![ns_window, styleMask];
+            let target_mask = current_mask | NSWindowStyleMask::NonactivatingPanel;
+            if current_mask != target_mask {
+                let _: () = msg_send![ns_window, setStyleMask: target_mask];
+            }
+            let _: () = msg_send![ns_window, setFloatingPanel: true];
+            let _: () = msg_send![ns_window, setWorksWhenModal: true];
+            let _: () = msg_send![ns_window, setBecomesKeyOnlyIfNeeded: true];
+        }
+
         // Float above full-screen apps and auto-hiding menu bars (NSPopUpMenuWindowLevel = 101).
         let level: isize = NSPopUpMenuWindowLevel;
         let _: () = msg_send![ns_window, setLevel: level];
@@ -495,6 +625,8 @@ fn apply_panel_flags(window: &tauri::WebviewWindow) {
         let behavior: usize = hud_collection_behavior().bits();
         let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
 
+        // NSPanel defaults `hidesOnDeactivate` to YES; disable so the Orb stays
+        // visible while the user works in other (including full-screen) apps.
         let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
         let _: () = msg_send![ns_window, setCanHide: false];
         let _: () = msg_send![ns_window, setOpaque: false];
@@ -503,6 +635,36 @@ fn apply_panel_flags(window: &tauri::WebviewWindow) {
         // Order onto the active Space (including full-screen Spaces) without
         // activating Whisp or stealing focus from the user's app.
         let _: () = msg_send![ns_window, orderFrontRegardless];
+    }
+}
+
+/// Observes macOS Space switches (including swiping onto a native Full-Screen
+/// Space) and re-orders the HUD panel to the front so the resting Orb stays
+/// visible even before the user presses the recording hotkey.
+fn install_space_change_observer(app: &AppHandle) {
+    if SPACE_OBSERVER_INSTALLED
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+    let app_handle = app.clone();
+    unsafe {
+        let workspace = NSWorkspace::sharedWorkspace();
+        let center = workspace.notificationCenter();
+        let block = RcBlock::new(move |_notif: NonNull<NSNotification>| {
+            ensure_visible_on_active_space(&app_handle, false);
+        });
+        let observer: Option<Retained<AnyObject>> = msg_send![
+            &*center,
+            addObserverForName: NSWorkspaceActiveSpaceDidChangeNotification,
+            object: std::ptr::null::<AnyObject>(),
+            queue: std::ptr::null::<AnyObject>(),
+            usingBlock: &*block
+        ];
+        // Intentionally kept for the lifetime of the process so Space-change
+        // notifications continue firing.
+        std::mem::forget(observer);
     }
 }
 
@@ -709,5 +871,48 @@ mod tests {
         );
         assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
         assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
+    }
+
+    #[test]
+    fn whisp_hud_panel_class_matches_nswindow_layout_and_subclasses_nspanel() {
+        use objc2_app_kit::NSWindow;
+
+        let panel_cls = whisp_hud_panel_class();
+        // Idempotent across repeated calls.
+        assert!(std::ptr::eq(panel_cls, whisp_hud_panel_class()));
+        assert_eq!(panel_cls.superclass(), Some(NSPanel::class()));
+        assert!(panel_cls.instance_variable(c"focusable").is_some());
+
+        // Verify NSWindow and NSPanel share identical instance size on this macOS runtime,
+        // and that a TaoWindow-like NSWindow subclass with `focusable: Bool` is layout-compatible.
+        unsafe {
+            assert_eq!(
+                ffi::class_getInstanceSize(NSWindow::class()),
+                ffi::class_getInstanceSize(NSPanel::class()),
+                "NSWindow and NSPanel must share instance size for safe object_setClass promotion"
+            );
+
+            let test_name = c"WhispTestTaoWindowLayout";
+            let tao_like = match AnyClass::get(test_name) {
+                Some(cls) => cls,
+                None => {
+                    let mut decl = ClassBuilder::new(test_name, NSWindow::class())
+                        .expect("register test NSWindow subclass");
+                    decl.add_ivar::<Bool>(c"focusable");
+                    decl.register()
+                }
+            };
+            assert!(
+                panel_layout_compatible(tao_like, panel_cls),
+                "WhispHudPanel must match TaoWindow's instance size and focusable ivar offset"
+            );
+        }
+    }
+
+    #[test]
+    fn nonactivating_panel_mask_composes_with_borderless() {
+        let mask = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+        assert!(mask.contains(NSWindowStyleMask::NonactivatingPanel));
+        assert_eq!(NSWindowStyleMask::NonactivatingPanel.bits(), 1 << 7);
     }
 }
