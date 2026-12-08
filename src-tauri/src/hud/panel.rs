@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use objc2::msg_send;
 use objc2::runtime::AnyObject;
-use objc2_app_kit::{NSEvent, NSScreen};
+use objc2_app_kit::{NSEvent, NSPopUpMenuWindowLevel, NSScreen, NSWindowCollectionBehavior};
 use objc2_foundation::{MainThreadMarker, NSPoint};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde::Serialize;
@@ -20,6 +20,7 @@ use crate::hud::position::{
     resolve_snap_placement, snap_to_edge_or_corner, DockCorner, DockSide, SnapPlacement,
     VisibleFrame,
 };
+use crate::AppState;
 
 /// What the Orb HUD is showing. A projection of `RecordingState` — the FSM in
 /// `hotkey_task` owns the truth, this is only how it looks.
@@ -136,6 +137,10 @@ pub fn create(app: &AppHandle, saved_position: Option<(f64, f64)>) {
         .shadow(false)
         .skip_taskbar(true)
         .focused(false)
+        // Keep hidden until `apply_panel_flags` configures Spaces/FullScreenAuxiliary
+        // and calls `orderFrontRegardless`, so macOS never initially binds the window
+        // to only the launching desktop Space.
+        .visible(false)
         .build();
 
     let window = match window {
@@ -216,22 +221,38 @@ fn all_visible_frames(mtm: MainThreadMarker) -> Vec<VisibleFrame> {
     out
 }
 
+/// Returns the `VisibleFrame` of the display currently under the cursor,
+/// falling back to `NSScreen::mainScreen`.
+fn active_screen_frame(mtm: MainThreadMarker) -> Option<VisibleFrame> {
+    let cursor = NSEvent::mouseLocation();
+    let screens = NSScreen::screens(mtm);
+    let screen = screens
+        .iter()
+        .find(|s| {
+            let f = s.frame();
+            cursor.x >= f.origin.x
+                && cursor.x < f.origin.x + f.size.width
+                && cursor.y >= f.origin.y
+                && cursor.y < f.origin.y + f.size.height
+        })
+        .or_else(|| NSScreen::mainScreen(mtm));
+    screen.map(|s| {
+        let v = s.visibleFrame();
+        VisibleFrame {
+            x: v.origin.x,
+            y: v.origin.y,
+            width: v.size.width,
+            height: v.size.height,
+        }
+    })
+}
+
 fn resolve_screen_placement(saved: Option<(f64, f64)>, mtm: MainThreadMarker) -> SnapPlacement {
     let screen_height = tauri_flip_height();
     let frames = all_visible_frames(mtm);
     let target_frame = match saved {
         Some(pos) => nearest_frame(&frames, pos, screen_height, HUD_SIZE).unwrap_or(frames[0]),
-        None => NSScreen::mainScreen(mtm)
-            .map(|s| {
-                let v = s.visibleFrame();
-                VisibleFrame {
-                    x: v.origin.x,
-                    y: v.origin.y,
-                    width: v.size.width,
-                    height: v.size.height,
-                }
-            })
-            .unwrap_or(frames[0]),
+        None => active_screen_frame(mtm).unwrap_or(frames[0]),
     };
     resolve_snap_placement(saved, target_frame, screen_height, HUD_SIZE)
 }
@@ -439,6 +460,19 @@ fn cursor_is_over_orb(app: &AppHandle, cursor: NSPoint, expanded: bool) -> bool 
     is_within_padding((cursor.x, cursor.y), target, HOVER_SLACK)
 }
 
+/// AppKit collection behavior keeping the Orb HUD visible across all desktop
+/// Spaces and floating above native full-screen app Spaces.
+///
+/// Uses typed `NSWindowCollectionBehavior` bitflags (`FullScreenAuxiliary` is
+/// `1 << 8 = 256`; a prior raw `128` accidentally set `FullScreenPrimary`,
+/// causing macOS to hide the HUD on every full-screen Space).
+fn hud_collection_behavior() -> NSWindowCollectionBehavior {
+    NSWindowCollectionBehavior::CanJoinAllSpaces
+        | NSWindowCollectionBehavior::FullScreenAuxiliary
+        | NSWindowCollectionBehavior::Stationary
+        | NSWindowCollectionBehavior::IgnoresCycle
+}
+
 fn apply_panel_flags(window: &tauri::WebviewWindow) {
     let Ok(handle) = window.window_handle() else {
         return;
@@ -454,16 +488,55 @@ fn apply_panel_flags(window: &tauri::WebviewWindow) {
             return;
         }
 
-        // NSStatusWindowLevel = 25
-        let _: () = msg_send![ns_window, setLevel: 25i64];
+        // Float above full-screen apps and auto-hiding menu bars (NSPopUpMenuWindowLevel = 101).
+        let level: isize = NSPopUpMenuWindowLevel;
+        let _: () = msg_send![ns_window, setLevel: level];
 
-        // collectionBehavior: canJoinAllSpaces(1) | fullScreenAuxiliary(128) | stationary(16) | ignoresCycle(64)
-        let _: () = msg_send![ns_window, setCollectionBehavior: 1u64 | 128u64 | 16u64 | 64u64];
+        let behavior: usize = hud_collection_behavior().bits();
+        let _: () = msg_send![ns_window, setCollectionBehavior: behavior];
 
         let _: () = msg_send![ns_window, setHidesOnDeactivate: false];
+        let _: () = msg_send![ns_window, setCanHide: false];
         let _: () = msg_send![ns_window, setOpaque: false];
         let _: () = msg_send![ns_window, setHasShadow: false];
+
+        // Order onto the active Space (including full-screen Spaces) without
+        // activating Whisp or stealing focus from the user's app.
+        let _: () = msg_send![ns_window, orderFrontRegardless];
     }
+}
+
+/// Ensures the Orb HUD stays frontmost on the active Space (including native
+/// full-screen Spaces) and follows the active display when the user hasn't
+/// pinned a custom `hud_position`.
+fn ensure_visible_on_active_space(app: &AppHandle, follow_active_screen: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window("hud") else {
+            return;
+        };
+        if follow_active_screen {
+            let has_saved_pos = handle
+                .try_state::<AppState>()
+                .and_then(|s| s.config.read().ok().map(|c| c.hud_position.is_some()))
+                .unwrap_or(false);
+            if !has_saved_pos {
+                let mtm = unsafe { MainThreadMarker::new_unchecked() };
+                let placement = resolve_screen_placement(None, mtm);
+                let _ = window.set_position(tauri::Position::Logical(
+                    tauri::LogicalPosition::new(placement.x, placement.y),
+                ));
+                let next_dock = HudDockInfo {
+                    side: placement.side,
+                    corner: placement.corner,
+                };
+                if current_dock() != next_dock {
+                    set_current_dock(&handle, next_dock);
+                }
+            }
+        }
+        apply_panel_flags(&window);
+    });
 }
 
 static LAST_PAYLOAD: Mutex<Option<String>> = Mutex::new(None);
@@ -494,6 +567,19 @@ pub fn update_with_label(app: &AppHandle, state: HudState, label: Option<&str>) 
     if let Some(window) = app.get_webview_window("hud") {
         if let Err(e) = window.set_ignore_cursor_events(!state.needs_mouse_events()) {
             tracing::warn!("HUD click-through toggle failed for {:?}: {}", state, e);
+        }
+        if matches!(
+            state,
+            HudState::RecordingControls
+                | HudState::Processing
+                | HudState::Error
+                | HudState::ExpandedIdle
+        ) {
+            let follow_screen = matches!(
+                state,
+                HudState::RecordingControls | HudState::Processing | HudState::Error
+            );
+            ensure_visible_on_active_space(app, follow_screen);
         }
     }
 }
@@ -610,5 +696,18 @@ mod tests {
             hud_state_payload(&HudState::Error, Some("request failed\nbad key")),
             "error:request failed bad key"
         );
+    }
+
+    #[test]
+    fn collection_behavior_enables_fullscreen_auxiliary_not_primary() {
+        let behavior = hud_collection_behavior();
+        assert!(behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces));
+        assert!(behavior.contains(NSWindowCollectionBehavior::FullScreenAuxiliary));
+        assert!(
+            !behavior.contains(NSWindowCollectionBehavior::FullScreenPrimary),
+            "FullScreenPrimary (128) prevents floating over full-screen Spaces"
+        );
+        assert!(behavior.contains(NSWindowCollectionBehavior::Stationary));
+        assert!(behavior.contains(NSWindowCollectionBehavior::IgnoresCycle));
     }
 }

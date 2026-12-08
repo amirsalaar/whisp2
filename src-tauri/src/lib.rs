@@ -1089,11 +1089,11 @@ pub fn run() {
                     let cfg = state_arc.config.read().unwrap().clone();
                     let needs_setup = match &cfg.provider {
                         TranscriptionProvider::OpenAI =>
-                            matches!(keychain::get("openai_api_key"), Ok(None)),
+                            matches!(keychain::exists("openai_api_key"), Ok(false)),
                         TranscriptionProvider::Groq =>
-                            matches!(keychain::get("groq_api_key"), Ok(None)),
+                            matches!(keychain::exists("groq_api_key"), Ok(false)),
                         TranscriptionProvider::Gemini =>
-                            matches!(keychain::get("gemini_api_key"), Ok(None)),
+                            matches!(keychain::exists("gemini_api_key"), Ok(false)),
                         TranscriptionProvider::LocalWhisper => match cfg.local_whisper_model_path.as_deref() {
                             None => true,
                             Some(name) => !commands::model_download::resolve_model_path(name)
