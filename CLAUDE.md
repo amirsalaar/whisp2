@@ -46,7 +46,7 @@ make ui-build     # tsc + vite build
 
 ### Entry Points
 
-- **`src-tauri/src/lib.rs::run()`** is the unified Tauri builder for both desktop and mobile (`#[cfg_attr(mobile, tauri::mobile_entry_point)]`). It builds the SQLite pool, constructs `AppState`, registers all Tauri commands, and on macOS installs the CGEventTap, builds the tray icon, and calls `spawn_tasks`. On iOS it spawns `spawn_mobile_audio_task` instead.
+- **`src-tauri/src/lib.rs::run()`** is the unified Tauri builder for both desktop and mobile (`#[cfg_attr(mobile, tauri::mobile_entry_point)]`). It builds the SQLite pool, constructs `AppState`, registers all Tauri commands, and on macOS installs the CGEventTap, builds the tray icon, and calls `pipeline::spawn_tasks`. On iOS it calls `ffi::register_host_context` (so Swift FFI reuses the live `AppState`) and spawns `pipeline::spawn_mobile_audio_task`.
 - **`src-tauri/src/main.rs`** is the desktop binary entry; it just calls `whisp_rs::run()`.
 - **macOS `spawn_tasks`** runs three concurrent async tasks for the lifetime of the app:
   1. **hotkey_task** — reads `HotkeyEvent`s from the CGEventTap bridge, drives the `RecordingState` FSM (`Idle → Recording → Processing → Idle`, plus a transient `Error(String)` state that paints the tray red with the message as tooltip, then auto-resets to `Idle`), updates the tray icon.
@@ -58,11 +58,14 @@ make ui-build     # tsc + vite build
 
 | Module | Responsibility |
 |---|---|
-| `app_context/mod.rs` | Shared platform-agnostic context handle (paths, logging) |
-| `ffi.rs` | iOS-only FFI shims (Swift ↔ Rust bridges for the AVFoundation pipeline) |
+| `app_context/mod.rs` | macOS-only. `frontmost_bundle_id()` via `NSWorkspace`, used for history source app + terminal-aware injection |
+| `pipeline.rs` | Cross-platform. `classify_rms`/`AudioLevel` dead-vs-quiet mic bands, `transcribe_and_record` (provider routing → dictionary → history insert/prune), and the two platform task graphs (`spawn_tasks` on macOS, `spawn_mobile_audio_task` on iOS) |
+| `tray.rs` | macOS-only. 22×22 tray icon pixel renderers (idle waveform, animated equalizer, spinner, error pill), `update_tray_icon`, and `setup_menus_and_tray` |
+| `logging.rs` | `init_logging` (stdout + daily-rolling file) and `prune_old_logs` (30-day retention) |
+| `ffi.rs` | iOS C ABI for Swift. `whisp_transcribe_and_record_wav` (full provider pipeline + history + `transcription_result` emit), `whisp_transcribe_local_wav`, `whisp_should_play_completion_sound`, `whisp_free_string`, plus `register_host_context`/`shared_whisper_ctx` so Swift shares the live `AppState`, `SqlitePool`, and Whisper cache |
 | `hotkey/` | macOS-only (`#[cfg(target_os = "macos")]`). `event_tap.rs` installs CGEventTap; `mode.rs` defines `RecordingState`, `RecordingCommand`, `HotkeyEvent` |
 | `audio/capture.rs` | cpal recording; `start_recording` resolves the device synchronously and returns a `RecordingSession { stop_tx, pcm_rx, device_name, fell_back }` — drop `stop_tx` to stop. `device_name`/`fell_back` let the caller warn when the chosen mic was absent and a substitute was used. "System Default" (and the named-device fallback) route through `resolve_system_default`, which on macOS queries CoreAudio `kAudioDevicePropertyTransportType` and diverts away from silent virtual/Continuity defaults (e.g. Teams/Zoom loopback, idle iPhone mic) to a real physical mic. Pure selection logic is `choose_system_default`/`is_reliable_transport`; CoreAudio enumeration is the macOS-only `macos_transport` submodule |
-| `audio/volume.rs` | Temporarily boost mic input gain during recording |
+| `audio/volume.rs` | macOS-only. Temporarily boost mic input gain during recording |
 | `audio/sound.rs` | Play completion chime |
 | `transcription/manager.rs` | Routes to the right provider; 3-attempt exponential-backoff retry |
 | `transcription/providers/` | `openai.rs` (also used for Groq), `gemini.rs`, `local_whisper.rs` |
@@ -91,13 +94,19 @@ make ui-build     # tsc + vite build
 
 Before building or changing UI, read `DESIGN.md`.
 
-- **`App.tsx`** — single settings window; tabs: Settings, History, Dictionary, Permissions. All state is local React state; calls backend via `invoke`. No router, no state management library.
-- **`Onboarding.tsx`** — shown once on first launch (gated by `localStorage.whisp_onboarding_done`).
+- **`App.tsx`** — shell only: owns all state (local React state, no router/state library), wires `invoke` calls, and picks the desktop sidebar vs iOS bottom bar.
+- **`types.ts`** — shared interfaces, constants (provider/hotkey/history-limit catalogs), and formatters.
+- **`tabs/`** — `SettingsTab`, `HistoryTab`, `DictionaryTab`, `PermissionsTab`. Platform differences are passed in as an `isIos` prop rather than re-derived.
+- **`components/`** — `DesktopSidebar`, `IosBottomBar`, `PasteReadyDialog`, `UpdateBanner`, `Icons`, `NativeControls`.
+- **`Onboarding.tsx`** — shown once on first launch (gated by `localStorage.whisp_onboarding_done`). Step list is platform-derived: macOS is `welcome → microphone → engine → engine_setup → hotkey → permissions → done`; iOS replaces the hotkey/permissions steps with `action_button`.
 - **`hud.ts`** — pure DOM script loaded in the HUD WebView (`hud.html`, not in `App.tsx`). Listens for `hud_state`, `hud_dock`, and `audio_level` Tauri events; renders the half-tucked edge Orb, concentric radial SVG voice rings, inward satellite controls, and 1:1 pointer drag with velocity-seeded edge/corner snap.
 
 ### iOS Architecture
 
-- **`src-tauri/gen/apple/Sources/whisp-rs/WhispIntent.swift`** — Action Button AppIntent. Foregrounds the host app, starts a Live Activity, runs `WhispRecorder` with no hard duration cap; stops on a cross-process flag.
+- **`src-tauri/gen/apple/Sources/whisp-rs/WhispIntent.swift`** — Action Button AppIntent + `WhispShortcutsProvider`. Foregrounds the host app, delegates to `WhispRecorder`, writes the result to `UIPasteboard`, plays haptic/sound.
+- **`Sources/whisp-rs/WhispRecorder.swift`** — `AVAudioRecorder` session (no hard duration cap), metering + silence auto-stop, Live Activity controller, and the Darwin/foreground stop observers.
+- **`Sources/whisp-rs/WhispRustBridge.swift`** — the `@_silgen_name` FFI surface. Calls `whisp_transcribe_and_record_wav` so provider routing, retry, dictionary, and history all run in Rust, not Swift.
+- **`Sources/whisp-rs/WhispShortcutInstaller.swift`** — `UIDocumentInteractionController` sheet for the bundled `.shortcut`.
 - **`Shared/WhispActivityAttributes.swift`** + **`Shared/WhispStopIntent.swift`** — types shared between the host app and the Live Activity widget extension.
 - **`WhispLiveActivity/`** — widget extension target rendering the Lock Screen + Dynamic Island UI; the Stop button is an interactive `Button(intent: WhispStopIntent(...))` (iOS 17+).
 - **Cross-process IPC**: stop signal travels via the App Group `group.com.whisp2.app` UserDefaults key `whisp.stop.<sessionId>`; the recorder polls every 100 ms.
@@ -106,7 +115,8 @@ Before building or changing UI, read `DESIGN.md`.
 
 ### IPC Boundary
 
-Tauri commands are the only IPC. Frontend calls `invoke("command_name", { ...args })`. The backend emits events (`hud_state`, `model_download_progress`, `recording_state_changed`, `transcription_result`) with `app_handle.emit(...)`. `recording_state_changed` carries `"recording" | "processing" | "idle"`; `transcription_result` carries the final text. There are no REST endpoints or sockets.
+Tauri commands are the only IPC on the WebView side. iOS additionally has a C-ABI boundary (`src-tauri/src/ffi.rs` ↔ `WhispRustBridge.swift`) because the Action Button AppIntent runs in the host process and must reach Rust without a WebView. `ffi::register_host_context` hands Swift the live `AppState` so both boundaries read the same config, SQLite pool, and Whisper cache.
+ Frontend calls `invoke("command_name", { ...args })`. The backend emits events (`hud_state`, `model_download_progress`, `recording_state_changed`, `transcription_result`) with `app_handle.emit(...)`. `recording_state_changed` carries `"recording" | "processing" | "idle"`; `transcription_result` carries the final text. There are no REST endpoints or sockets.
 
 ### Serde Naming
 

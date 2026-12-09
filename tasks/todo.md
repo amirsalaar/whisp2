@@ -1,5 +1,35 @@
 # whisp-rs todos
 
+## Active: Mobile-Ready Codebase Restructure & Cleanup
+
+### Phase 1: Unify iOS & Shared Rust Pipeline
+- [x] Share a single `WhisperCtxCache`, `SqlitePool`, and Tokio runtime handle with `ffi.rs` so Action Button FFI and Tauri commands use one in-memory state and cache invalidation works across both.
+- [x] Add unified Rust FFI entry point (`whisp_transcribe_and_record_wav`) that routes across all iOS providers (OpenAI, Groq, Gemini, Local Whisper) via `transcription::manager`, applies `correction::dictionary`, writes to SQLite `history::store`, and emits `transcription_result` to the WebView.
+- [x] Extract `src-tauri/src/pipeline.rs` from `lib.rs` with cross-platform `classify_rms` / `AudioLevel` and shared post-transcription logic (dictionary + history + emit/inject).
+- [x] Extract macOS tray icon pixel renderer and menu setup from `lib.rs` into `src-tauri/src/tray.rs`.
+- [x] Extract logging initialization and 30-day log pruning from `lib.rs` into `src-tauri/src/logging.rs`.
+- [x] Gate `src-tauri/src/audio/volume.rs` to `#[cfg(target_os = "macos")]` and move `[profile.*]` to workspace root `Cargo.toml`.
+
+### Phase 2: Modularize iOS Swift Target (`src-tauri/gen/apple/`)
+- [x] Split 1,077-line `Sources/whisp-rs/WhispIntent.swift` into focused files: `WhispIntent.swift`, `WhispRecorder.swift`, `WhispRustBridge.swift`, and `WhispShortcutInstaller.swift`.
+- [x] Remove duplicate Swift implementations of config parsing, Keychain reads, multipart HTTP upload, dictionary substitution, and raw C `sqlite3_*` history persistence in favor of `WhispRustBridge`. Gemini now works from the Action Button.
+- [x] Fix `AVAudioSession` `.allowBluetooth` deprecation warning (`.allowBluetoothHFP`) and verify zero warnings in `make ios-typecheck`. Also widened `ios-typecheck` to cover every `Sources/whisp-rs/*.swift` plus the Live Activity widget.
+- [x] Sync `CFBundleShortVersionString` and `CFBundleVersion` in `src-tauri/gen/apple/project.yml` with `1.11.2`.
+- [x] Write the transcript to `UIPasteboard` in `WhispRecordIntent.perform()` so the Action Button result is actually pasteable.
+
+### Phase 3: Modularize Frontend & Fix iOS Parity (`src-ui/src/`)
+- [x] Extract shared types and constants from `App.tsx` (2,883 LOC) into `src-ui/src/types.ts`.
+- [x] Split `App.tsx` tab views into `src-ui/src/tabs/SettingsTab.tsx`, `HistoryTab.tsx`, `DictionaryTab.tsx`, and `PermissionsTab.tsx`. `App.tsx` is now the shell (state + invoke wiring).
+- [x] Extract shell components (`DesktopSidebar.tsx`, `IosBottomBar.tsx`, `PasteReadyDialog.tsx`, `UpdateBanner.tsx`, `Icons.tsx`).
+- [x] Fix iOS clipboard bug: write transcription text to clipboard (`navigator.clipboard.writeText`) when `transcription_result` arrives before opening `PasteReadyDialog`.
+- [x] Filter macOS-only `parakeet` provider and macOS-only startup IPC calls on iOS; update platform-specific labels (`iOS Keychain`, `Match system`).
+- [x] Make `Onboarding.tsx` platform-aware for iOS (skip macOS Global Hotkey, Input Monitoring, and Accessibility steps; add Action Button Shortcut step).
+
+### Verification
+- [x] `make check`, `make lint-rs` (`-D warnings`), `make test` (147 passed), `make ui-build`, `make ui-lint` (2 pre-existing warnings only), `make ios-typecheck` (0 warnings).
+- [ ] Device QA: one Action Button dictation per provider (OpenAI, Groq, Gemini, Local Whisper) confirming clipboard + Live Activity + history row. Requires a signed build on hardware.
+- [ ] Desktop QA: hotkey dictation, Orb HUD, tray states, auto-update banner after the `lib.rs` split.
+
 ## Done: floating island (anarlog-inspired) (2026-08-04)
 
 Revived and upgraded the existing pill HUD instead of rebuilding it: fixed the

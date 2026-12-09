@@ -7,6 +7,16 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+### Changed
+- **One transcription pipeline for macOS and iOS.** The Action Button now runs the exact same Rust path as in-app recording and the desktop hotkey, so Gemini works from the Action Button, cloud retries back off the same way, dictionary substitutions and history pruning apply identically, and on-device Whisper models load once instead of twice. Duplicated Swift copies of config parsing, Keychain access, multipart upload, dictionary matching, and SQLite history are gone.
+- **Restructured for the next round of mobile work.** `lib.rs` split into `pipeline`, `tray`, and `logging`; the 1,077-line iOS Swift file split into focused intent, recorder, Rust bridge, and shortcut-installer files; the 2,883-line settings app split into per-tab modules and shared shell components.
+
+### Fixed
+- **iOS transcripts now actually reach the clipboard.** The "Copied to clipboard" sheet appeared without anything being written, so Paste was empty. The transcript is now placed on the clipboard before the sheet opens.
+- **iOS no longer offers a provider it cannot run.** Parakeet was selectable in iOS Settings and failed on every attempt; the picker now hides it, and a config synced from macOS falls back to on-device Whisper.
+- **iOS setup no longer asks for macOS permissions.** First launch on iPhone walked through a global hotkey, Input Monitoring, and Accessibility, none of which exist on iOS; it now ends with Action Button setup instead.
+- **iOS Settings copy and the app version string.** Labels said "macOS Keychain" and "Match macOS" on iPhone, and the iOS bundle reported version `0.1.0` instead of the shipped version.
+
 ## [1.11.0] - 2026-12-07
 
 ### Changed

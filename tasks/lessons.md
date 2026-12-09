@@ -95,6 +95,34 @@ as such in the checklist rather than recording a false pass.
 verified by instrumenting the poll and sweeping across the pill), plain clicks, and
 DOM event delivery into the WebView.
 
+## An AppIntent that shares the host process should call the host's code, not reimplement it.
+
+The Action Button ran `openAppWhenRun = true`, so it executed inside the host
+app process, statically linked against `whisp_rs_lib.a` — and then reimplemented
+the backend in Swift anyway: config.json parsing, Keychain reads, a `URLSession`
+multipart upload, dictionary matching, and raw `sqlite3_*` history inserts. Every
+Rust-side fix silently forked into two behaviours. Gemini never worked from the
+Action Button because the Swift path threw on it; the 3-attempt retry, the
+dictionary cascade, and history pruning all differed; and on-device Whisper got
+loaded twice (a static cache in `ffi.rs` plus `AppState.whisper_ctx`) so a model
+change in Settings never invalidated the one the Action Button used.
+
+The tell is a language boundary inside one process. When the two sides can share
+an address space, the boundary should be a thin C ABI over the *same* pipeline
+function, not a second implementation. Concretely: `register_host_context` hands
+Swift the live `Arc<AppState>` + Tokio handle, and `whisp_transcribe_and_record_wav`
+calls `pipeline::transcribe_and_record` — the identical function the desktop
+`audio_task` calls. One place to fix a provider, one cache, one history writer.
+
+## "Copied to clipboard" is a claim the code has to keep.
+
+The iOS sheet that says "Copied to clipboard" was shown on the
+`transcription_result` event, and nothing anywhere wrote to the clipboard: the
+Action Button returned its text to Shortcuts and dropped it, and the in-app path
+only emitted an event. Every dictation ended with a Paste that pasted whatever
+was already there. A UI string that asserts a side effect is a spec for that
+side effect; grep for the write before trusting the label.
+
 ## Two coordinate flips that look identical and aren't: tao vs `NSScreen.mainScreen`.
 
 Tauri's `position`/`outer_position` are top-left-origin; AppKit's are bottom-left.
