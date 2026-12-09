@@ -79,7 +79,8 @@ ios-typecheck:
 	  Shared/WhispActivityAttributes.swift \
 	  Shared/WhispStopIntent.swift \
 	  Shared/WhispLogger.swift \
-	  Sources/whisp-rs/WhispIntent.swift
+	  Sources/whisp-rs/*.swift \
+	  WhispLiveActivity/WhispLiveActivityWidget.swift
 
 # Clean-regen Xcode project from project.yml (in-place merges have stale-state bugs)
 ios-regen:
