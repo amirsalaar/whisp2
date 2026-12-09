@@ -131,12 +131,4 @@ objc2-app-kit = { version = "0.3", features = [
   "NSVisualEffectView",
 ] }
 
-[profile.dev]
-opt-level = 0
-debug = true
 
-[profile.release]
-opt-level = 3
-strip = true
-lto = true
-codegen-units = 1
