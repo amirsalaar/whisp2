@@ -35,7 +35,17 @@ type Hotkey =
   | "right_control"
   | "fn";
 
-const STEPS = [
+type StepId =
+  | "welcome"
+  | "microphone"
+  | "engine"
+  | "engine_setup"
+  | "hotkey"
+  | "permissions"
+  | "action_button"
+  | "done";
+
+const MAC_STEPS: readonly StepId[] = [
   "welcome",
   "microphone",
   "engine",
@@ -43,7 +53,16 @@ const STEPS = [
   "hotkey",
   "permissions",
   "done",
-] as const;
+];
+
+const IOS_STEPS: readonly StepId[] = [
+  "welcome",
+  "microphone",
+  "engine",
+  "engine_setup",
+  "action_button",
+  "done",
+];
 
 const sizeFmt = new Intl.NumberFormat();
 
@@ -59,7 +78,7 @@ const ENGINES: Array<{
   {
     value: "local_whisper",
     label: "Local Whisper",
-    desc: "On-device Metal GPU — private, offline, no API key",
+    desc: "On-device Metal GPU, private, offline, no API key",
     badge: "Offline",
     kind: "local",
     speed: 4,
@@ -108,17 +127,59 @@ const HOTKEY_OPTS: Array<{
   symbol: string;
   side: string;
 }> = [
-  { value: "right_command", label: "Right ⌘ Command", short: "Right ⌘", symbol: "⌘", side: "Right" },
-  { value: "right_option", label: "Right ⌥ Option", short: "Right ⌥", symbol: "⌥", side: "Right" },
-  { value: "left_option", label: "Left ⌥ Option", short: "Left ⌥", symbol: "⌥", side: "Left" },
-  { value: "left_command", label: "Left ⌘ Command", short: "Left ⌘", symbol: "⌘", side: "Left" },
-  { value: "right_control", label: "Right ⌃ Control", short: "Right ⌃", symbol: "⌃", side: "Right" },
-  { value: "fn", label: "Fn / Globe", short: "Fn", symbol: "fn", side: "Globe" },
+  {
+    value: "right_command",
+    label: "Right ⌘ Command",
+    short: "Right ⌘",
+    symbol: "⌘",
+    side: "Right",
+  },
+  {
+    value: "right_option",
+    label: "Right ⌥ Option",
+    short: "Right ⌥",
+    symbol: "⌥",
+    side: "Right",
+  },
+  {
+    value: "left_option",
+    label: "Left ⌥ Option",
+    short: "Left ⌥",
+    symbol: "⌥",
+    side: "Left",
+  },
+  {
+    value: "left_command",
+    label: "Left ⌘ Command",
+    short: "Left ⌘",
+    symbol: "⌘",
+    side: "Left",
+  },
+  {
+    value: "right_control",
+    label: "Right ⌃ Control",
+    short: "Right ⌃",
+    symbol: "⌃",
+    side: "Right",
+  },
+  {
+    value: "fn",
+    label: "Fn / Globe",
+    short: "Fn",
+    symbol: "fn",
+    side: "Globe",
+  },
 ];
 
 function CheckIcon({ size = 12 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
         d="M3.5 8.5l3 3 6-6.5"
         stroke="currentColor"
@@ -132,10 +193,27 @@ function CheckIcon({ size = 12 }: { size?: number }) {
 
 function GlobeIcon({ size = 18 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <circle cx="8" cy="8" r="5.75" stroke="currentColor" strokeWidth="1.25" />
-      <ellipse cx="8" cy="8" rx="2.6" ry="5.75" stroke="currentColor" strokeWidth="1.2" />
-      <path d="M2.5 8h11M3.4 5h9.2M3.4 11h9.2" stroke="currentColor" strokeWidth="1.15" />
+      <ellipse
+        cx="8"
+        cy="8"
+        rx="2.6"
+        ry="5.75"
+        stroke="currentColor"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M2.5 8h11M3.4 5h9.2M3.4 11h9.2"
+        stroke="currentColor"
+        strokeWidth="1.15"
+      />
     </svg>
   );
 }
@@ -263,7 +341,19 @@ function LivingWave({
   );
 }
 
-export default function Onboarding({ onComplete }: { onComplete: () => void }) {
+export default function Onboarding({
+  isIos: isIosProp,
+  onComplete,
+}: {
+  isIos?: boolean;
+  onComplete: () => void;
+}) {
+  const [platform, setPlatform] = useState<string | null>(
+    isIosProp === undefined ? null : isIosProp ? "ios" : "macos",
+  );
+  const isIos = isIosProp ?? platform === "ios";
+  const steps = isIos ? IOS_STEPS : MAC_STEPS;
+
   const [stepIdx, setStepIdx] = useState(0);
   const [animKey, setAnimKey] = useState(0);
 
@@ -285,18 +375,22 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   const [downloadProgress, setDownloadProgress] =
     useState<DownloadProgress | null>(null);
 
-  // hotkey step
+  // hotkey step (macOS)
   const [hotkey, setHotkey] = useState<Hotkey>("right_command");
   const [inputMonitoring, setInputMonitoring] = useState<boolean | null>(null);
 
-  // permissions step
+  // permissions step (macOS)
   const [accessibility, setAccessibility] = useState<boolean | null>(null);
+
+  // action button step (iOS)
+  const [shortcutStatus, setShortcutStatus] = useState<string | null>(null);
 
   // done step live ribbon practice
   const [practicing, setPracticing] = useState(false);
 
-  const step = STEPS[stepIdx];
-  const progressRatio = Math.max(0.04, stepIdx / (STEPS.length - 1));
+  const safeIdx = Math.min(stepIdx, steps.length - 1);
+  const step = steps[safeIdx];
+  const progressRatio = Math.max(0.04, safeIdx / (steps.length - 1));
 
   const micTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
@@ -306,9 +400,14 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   }, []);
 
   useEffect(() => {
-    invoke<boolean>("check_microphone").then(setMicGranted);
-    invoke<boolean>("check_accessibility").then(setAccessibility);
-    invoke<boolean>("check_input_monitoring").then(setInputMonitoring);
+    invoke<string>("get_platform").then((p) => {
+      setPlatform(p);
+      invoke<boolean>("check_microphone").then(setMicGranted);
+      if (p !== "ios") {
+        invoke<boolean>("check_accessibility").then(setAccessibility);
+        invoke<boolean>("check_input_monitoring").then(setInputMonitoring);
+      }
+    });
     invoke<ModelInfo[]>("list_whisper_models").then(setModels);
     invoke<string[]>("get_downloaded_models").then((dl) => {
       setDownloadedModels(dl);
@@ -316,14 +415,16 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
     });
 
     const onFocus = async () => {
-      const [m, a, im] = await Promise.all([
-        invoke<boolean>("check_microphone"),
-        invoke<boolean>("check_accessibility"),
-        invoke<boolean>("check_input_monitoring"),
-      ]);
+      const m = await invoke<boolean>("check_microphone");
       setMicGranted(m);
-      setAccessibility(a);
-      setInputMonitoring(im);
+      if (!isIos) {
+        const [a, im] = await Promise.all([
+          invoke<boolean>("check_accessibility"),
+          invoke<boolean>("check_input_monitoring"),
+        ]);
+        setAccessibility(a);
+        setInputMonitoring(im);
+      }
     };
     window.addEventListener("focus", onFocus);
 
@@ -338,7 +439,7 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
       window.removeEventListener("focus", onFocus);
       unlisten?.();
     };
-  }, []);
+  }, [isIos]);
 
   function goTo(idx: number) {
     setStepIdx(idx);
@@ -346,11 +447,11 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
   }
 
   function next() {
-    goTo(Math.min(stepIdx + 1, STEPS.length - 1));
+    goTo(Math.min(safeIdx + 1, steps.length - 1));
   }
 
   function prev() {
-    goTo(Math.max(stepIdx - 1, 0));
+    goTo(Math.max(safeIdx - 1, 0));
   }
 
   async function requestMic() {
@@ -440,7 +541,7 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
     return true;
   })();
 
-  const isFirst = stepIdx === 0;
+  const isFirst = safeIdx === 0;
   const isLast = step === "done";
   const activeHotkey =
     HOTKEY_OPTS.find((h) => h.value === hotkey) ?? HOTKEY_OPTS[0];
@@ -469,13 +570,13 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
           Whisp
         </span>
         <span className="ob-step-index" data-tauri-drag-region>
-          0{stepIdx + 1} / 0{STEPS.length}
+          0{safeIdx + 1} / 0{steps.length}
         </span>
       </header>
 
       <main className="ob-body">
         <div className="ob-stage-wrap" key={animKey}>
-          {/* ── Step 1: Welcome ── */}
+          {/* Step 1: Welcome */}
           {step === "welcome" && (
             <div className="ob-hero">
               <div className="ob-wave-stage ob-in-1">
@@ -487,8 +588,9 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                 instantly typed.
               </h1>
               <p className="ob-subtitle ob-in-3">
-                A quiet acoustic instrument that lives in your macOS menu bar.
-                Ready to tune in under a minute.
+                {isIos
+                  ? "Voice-to-text from your Action Button or inside the app. Ready to tune in under a minute."
+                  : "A quiet acoustic instrument that lives in your macOS menu bar. Ready to tune in under a minute."}
               </p>
               <div className="ob-cta-row ob-in-3">
                 <button
@@ -502,14 +604,15 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             </div>
           )}
 
-          {/* ── Step 2: Microphone ── */}
+          {/* Step 2: Microphone */}
           {step === "microphone" && (
             <div className="ob-center-col ob-in-1">
               <span className="ob-kicker">AUDIO CAPTURE</span>
               <h1 className="ob-title">Let Whisp hear you</h1>
               <p className="ob-subtitle">
-                Audio is captured only while you hold your trigger key and is
-                never stored permanently.
+                {isIos
+                  ? "Audio is captured only while you record and is never stored permanently."
+                  : "Audio is captured only while you hold your trigger key and is never stored permanently."}
               </p>
               {micGranted ? (
                 <div className="ob-ok-banner">
@@ -537,14 +640,14 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             </div>
           )}
 
-          {/* ── Step 3: Engine ── */}
+          {/* Step 3: Engine */}
           {step === "engine" && (
             <div className="ob-wide-col ob-in-1">
               <span className="ob-kicker">SPEECH ENGINE</span>
               <h1 className="ob-title">How should Whisp listen?</h1>
               <RadioGroup
                 value={provider}
-                onValueChange={(next) => setProvider(next as Provider)}
+                onValueChange={(nextVal) => setProvider(nextVal as Provider)}
                 className="ob-engine-grid"
                 aria-label="Speech Engine"
               >
@@ -593,7 +696,7 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             </div>
           )}
 
-          {/* ── Step 4: Engine Setup ── */}
+          {/* Step 4: Engine Setup */}
           {step === "engine_setup" && (
             <div className="ob-wide-col ob-in-1">
               <span className="ob-kicker">
@@ -608,8 +711,9 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
               {provider !== "local_whisper" ? (
                 <>
                   <p className="ob-subtitle">
-                    Your key is encrypted in the macOS Keychain and never shared
-                    anywhere else.
+                    {isIos
+                      ? "Your key is encrypted in the iOS Keychain and never shared anywhere else."
+                      : "Your key is encrypted in the macOS Keychain and never shared anywhere else."}
                   </p>
                   <div className="ob-key-row">
                     <input
@@ -641,7 +745,10 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                   </div>
                   {keySaved && (
                     <div className="ob-ok-banner">
-                      <CheckIcon size={13} /> Saved to macOS Keychain
+                      <CheckIcon size={13} />{" "}
+                      {isIos
+                        ? "Saved to iOS Keychain"
+                        : "Saved to macOS Keychain"}
                     </div>
                   )}
                 </>
@@ -717,14 +824,14 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             </div>
           )}
 
-          {/* ── Step 5: Hotkey ── */}
+          {/* Step 5 (macOS): Hotkey */}
           {step === "hotkey" && (
             <div className="ob-wide-col ob-in-1">
               <span className="ob-kicker">TACTILE TRIGGER</span>
               <h1 className="ob-title">Pick your dictation key</h1>
               <RadioGroup
                 value={hotkey}
-                onValueChange={(next) => setHotkey(next as Hotkey)}
+                onValueChange={(nextVal) => setHotkey(nextVal as Hotkey)}
                 className="ob-keycaps"
                 aria-label="Dictation Hotkey"
               >
@@ -779,7 +886,38 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
             </div>
           )}
 
-          {/* ── Step 6: Accessibility ── */}
+          {/* Step 5 (iOS): Action Button Shortcut */}
+          {step === "action_button" && (
+            <div className="ob-center-col ob-in-1">
+              <span className="ob-kicker">ACTION BUTTON</span>
+              <h1 className="ob-title">Bind to your Action Button</h1>
+              <p className="ob-subtitle">
+                Install the Whisp Shortcut so holding your iPhone Action Button
+                records speech, shows a Live Activity on Lock Screen, and copies
+                the transcript to your clipboard.
+              </p>
+              <div className="ob-perm-actions">
+                <button
+                  type="button"
+                  className="ob-btn-primary"
+                  onClick={async () => {
+                    setShortcutStatus("Opening Shortcuts…");
+                    try {
+                      await invoke("install_shortcut");
+                      setShortcutStatus("Opened Shortcuts.");
+                    } catch (e) {
+                      setShortcutStatus(`Install failed: ${e}`);
+                    }
+                  }}
+                >
+                  Install Shortcut
+                </button>
+              </div>
+              {shortcutStatus && <p className="ob-footnote">{shortcutStatus}</p>}
+            </div>
+          )}
+
+          {/* Step 6 (macOS): Accessibility */}
           {step === "permissions" && (
             <div className="ob-center-col ob-in-1">
               <span className="ob-kicker">FINAL PERMISSION</span>
@@ -815,13 +953,13 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                 </div>
               )}
               <p className="ob-footnote">
-                After enabling Whisp in System Settings, click Refresh — macOS
+                After enabling Whisp in System Settings, click Refresh. macOS
                 doesn&apos;t notify apps automatically.
               </p>
             </div>
           )}
 
-          {/* ── Step 7: Done ── */}
+          {/* Final Step: Done */}
           {step === "done" && (
             <div className="ob-hero">
               <span className="ob-kicker ob-in-1">READY TO SPEAK</span>
@@ -829,9 +967,20 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                 You&apos;re all set.
               </h1>
               <p className="ob-subtitle ob-in-2">
-                Hold <strong>{activeHotkey.short}</strong> anywhere to dictate
-                with <strong>{ENGINE_LABELS[provider]}</strong>. Press &amp;
-                hold below to feel the Whisper ribbon:
+                {isIos ? (
+                  <>
+                    Press your <strong>Action Button</strong> or tap{" "}
+                    <strong>Record</strong> to dictate with{" "}
+                    <strong>{ENGINE_LABELS[provider]}</strong>. Press &amp; hold
+                    below to feel the Whisper ribbon:
+                  </>
+                ) : (
+                  <>
+                    Hold <strong>{activeHotkey.short}</strong> anywhere to
+                    dictate with <strong>{ENGINE_LABELS[provider]}</strong>.
+                    Press &amp; hold below to feel the Whisper ribbon:
+                  </>
+                )}
               </p>
               <button
                 type="button"
@@ -857,7 +1006,9 @@ export default function Onboarding({ onComplete }: { onComplete: () => void }) {
                 <span className="ob-try-label">
                   {practicing
                     ? "Listening…"
-                    : `Hold to test (${activeHotkey.short})`}
+                    : isIos
+                      ? "Hold to test"
+                      : `Hold to test (${activeHotkey.short})`}
                 </span>
               </button>
               <div className="ob-cta-row ob-in-3">
