@@ -52,8 +52,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "0.1.0"
+        CFBundleShortVersionString: 1.11.2
+        CFBundleVersion: "1.11.2"
         NSMicrophoneUsageDescription: "Whisp needs microphone access to transcribe your speech."
         NSSupportsLiveActivities: true
     entitlements:
