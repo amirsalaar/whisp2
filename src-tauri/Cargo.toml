@@ -1,6 +1,6 @@
 [package]
 name = "whisp-rs"
-version = "1.11.2"
+version = "1.12.0"
 edition = "2021"
 description = "macOS voice-to-text menu bar app"
 
