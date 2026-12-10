@@ -95,6 +95,36 @@ as such in the checklist rather than recording a false pass.
 verified by instrumenting the poll and sweeping across the pill), plain clicks, and
 DOM event delivery into the WebView.
 
+## A profile in a non-root workspace package is silently ignored, so it is not "already working".
+
+`src-tauri/Cargo.toml` carried `[profile.release] lto = true, strip = true,
+codegen-units = 1`. Cargo printed a warning and **discarded** it, because profiles
+only count at the workspace root. Every release build therefore used plain
+defaults while the file claimed otherwise. Moving the block to the root to
+silence the warning would have silently switched the shipped binary onto LTO +
+strip, which is a different artifact than the one that had ever been released.
+
+Treat that warning as a question, not noise: "was this setting in effect at all,
+and do I want to turn it on now?" Deleting the dead block is the neutral fix.
+
+## `cargo build --release` can be broken locally while `cargo check`/`test` are green.
+
+**Symptom:** debug builds, clippy, and tests all pass; `cargo build --release`
+dies with `can't find crate for <x>_derive`, then `proc-macro crate types cannot
+export any items`, then `mis-aligned LINKEDIT string pool` on a
+`libsqlx_macros-*.dylib`. Different crate named each run, so it reads like a
+code or profile problem.
+
+**Falsify before touching code:** build `origin/main` in a throwaway worktree.
+It failed identically here, which proved the breakage was the local toolchain,
+not the branch under review. A two-crate hello-world proc-macro built fine in
+both `/tmp` and the long worktree path, so it is specific to the heavy
+proc-macro dylibs, not path length or my diff.
+
+**Consequence:** local `make build` is not a usable gate on this machine right
+now. Verify via `make check`/`lint-rs`/`test` and let the CI release job prove
+the release link. Do not "fix" it by editing profiles or code.
+
 ## An AppIntent that shares the host process should call the host's code, not reimplement it.
 
 The Action Button ran `openAppWhenRun = true`, so it executed inside the host

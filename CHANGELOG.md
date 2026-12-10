@@ -7,6 +7,8 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-10
+
 ### Changed
 - **One transcription pipeline for macOS and iOS.** The Action Button now runs the exact same Rust path as in-app recording and the desktop hotkey, so Gemini works from the Action Button, cloud retries back off the same way, dictionary substitutions and history pruning apply identically, and on-device Whisper models load once instead of twice. Duplicated Swift copies of config parsing, Keychain access, multipart upload, dictionary matching, and SQLite history are gone.
 - **Restructured for the next round of mobile work.** `lib.rs` split into `pipeline`, `tray`, and `logging`; the 1,077-line iOS Swift file split into focused intent, recorder, Rust bridge, and shortcut-installer files; the 2,883-line settings app split into per-tab modules and shared shell components.

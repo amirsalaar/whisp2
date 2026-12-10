@@ -27,6 +27,8 @@
 
 ### Verification
 - [x] `make check`, `make lint-rs` (`-D warnings`), `make test` (147 passed), `make ui-build`, `make ui-lint` (2 pre-existing warnings only), `make ios-typecheck` (0 warnings).
+- [x] Desktop startup smoke test: `target/debug/whisp-rs` launches clean (lifecycle guard, CGEventTap, no panic) after the `lib.rs` split.
+- [ ] **Local `cargo build --release` is broken on this machine** (`mis-aligned LINKEDIT` on `libsqlx_macros`). Reproduced on pristine `origin/main`, so it predates this work and is a toolchain problem, not a code problem. The CI release job is the release-link gate.
 - [ ] Device QA: one Action Button dictation per provider (OpenAI, Groq, Gemini, Local Whisper) confirming clipboard + Live Activity + history row. Requires a signed build on hardware.
 - [ ] Desktop QA: hotkey dictation, Orb HUD, tray states, auto-update banner after the `lib.rs` split.
 
